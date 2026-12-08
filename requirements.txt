@@ -2,10 +2,10 @@
 PySide6>=6.5.0
 
 # PDF reading and manipulation
-pypdf>=4.0.0
+pypdf[crypto]>=6.7.5
 
 # Image handling (PNG, JPG, JPEG, WebP support)
 Pillow>=10.0.0
 
 # PDF annotation loading and saving (PyMuPDF)
-PyMuPDF>=1.23.0
+PyMuPDF>=1.26.1

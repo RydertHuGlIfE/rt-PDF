@@ -1,7 +1,7 @@
 from PySide6.QtCore import Qt, QSize, QRect, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QFont
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QListWidget, QListWidgetItem, QListView, QFrame,
     QStyle, QStyledItemDelegate, QGraphicsDropShadowEffect
 )
@@ -60,7 +60,6 @@ class ThumbDelegate(QStyledItemDelegate):
 
 class ThumbnailSidebar(QWidget):
     pageSelected = Signal(int)
-    visibilityToggled = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -70,8 +69,10 @@ class ThumbnailSidebar(QWidget):
         self.setFixedWidth(160)
 
         self._doc = None
-        self._render_token = 0
-        self.render_queue = []
+        self._thumbnail_timer = QTimer(self)
+        self._thumbnail_timer.setSingleShot(True)
+        self._thumbnail_timer.timeout.connect(self._render_next_thumbnail)
+        self._next_thumbnail = 0
 
         self.setStyleSheet(f"""
             ThumbnailSidebar {{
@@ -90,20 +91,6 @@ class ThumbnailSidebar(QWidget):
                 font-weight: 700;
                 padding-left: 6px;
                 background: transparent;
-            }}
-            QPushButton#CollapseBtn {{
-                background: transparent;
-                color: {TEXT_SECONDARY};
-                font-size: 11px;
-                font-weight: 700;
-                border-radius: 6px;
-                padding: 3px 6px;
-                border: 1px solid transparent;
-            }}
-            QPushButton#CollapseBtn:hover {{
-                background-color: {CARD};
-                color: {TEXT_PRIMARY};
-                border: 1px solid {BORDER};
             }}
             QScrollBar:vertical {{
                 background: transparent;
@@ -132,30 +119,7 @@ class ThumbnailSidebar(QWidget):
         header.setSpacing(8)
         self.title_label = QLabel("Pages", self)
         self.title_label.setObjectName("SidebarTitle")
-        self.collapse_btn = QPushButton("Collapse", self)
-        self.collapse_btn.setObjectName("CollapseBtn")
-        self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.collapse_btn.setToolTip("Collapse Sidebar (F4)")
-        self.collapse_btn.clicked.connect(self.hide)
-        self.collapse_btn.setFixedHeight(24)
-        self.collapse_btn.setStyleSheet(f"""
-            QPushButton#CollapseBtn {{
-                color: {TEXT_SECONDARY};
-                font-size: 10.5px;
-                font-weight: 600;
-                border-radius: 6px;
-                padding: 2px 8px;
-                border: 1px solid transparent;
-            }}
-            QPushButton#CollapseBtn:hover {{
-                background-color: {CARD};
-                color: {TEXT_PRIMARY};
-                border: 1px solid {BORDER};
-            }}
-        """)
         header.addWidget(self.title_label)
-        header.addStretch()
-        header.addWidget(self.collapse_btn)
         layout.addLayout(header)
 
         sep = QFrame(self)
@@ -175,61 +139,61 @@ class ThumbnailSidebar(QWidget):
 
     def hideEvent(self, event):
         super().hideEvent(event)
-        self.visibilityToggled.emit(False)
+        self._thumbnail_timer.stop()
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.visibilityToggled.emit(True)
+        self._thumbnail_timer.start(15)
 
     def load_document(self, doc):
         self.list_widget.clear()
         self._doc = doc
-        self._render_token += 1
-        self.render_queue = []
+        self._thumbnail_timer.stop()
+        self._next_thumbnail = 0
         if not doc or doc.pageCount() <= 0:
             self.title_label.setText("Pages")
             return
         total_pages = doc.pageCount()
         self.title_label.setText(f"Pages ({total_pages})")
+        blank_pix = QPixmap(110, 145)
+        blank_pix.fill(QColor("#232328"))
+        placeholder = self._make_icon(blank_pix)
         for i in range(total_pages):
             item = QListWidgetItem()
             item.setToolTip(f"Page {i + 1}")
             item.setData(Qt.ItemDataRole.UserRole, i)
-            blank_pix = QPixmap(110, 145)
-            blank_pix.fill(QColor("#232328"))
-            item.setIcon(self._make_icon(blank_pix))
+            item.setIcon(placeholder)
             self.list_widget.addItem(item)
-        self.render_queue = list(range(total_pages))
-        token = self._render_token
-        QTimer.singleShot(15, lambda: self._render_next_thumbnail(token))
+        if self.isVisible():
+            self._thumbnail_timer.start(15)
 
-    def _render_next_thumbnail(self, token: int):
-        if token != self._render_token or not self._doc or not self.render_queue:
+    def _render_next_thumbnail(self):
+        if not self._doc or self._next_thumbnail >= self._doc.pageCount():
             return
-        page_idx = self.render_queue.pop(0)
-        if page_idx < self._doc.pageCount():
-            page_sz = self._doc.pagePointSize(page_idx)
-            box_w, box_h = 110, 145
-            scale = min(box_w / max(page_sz.width(), 1.0), box_h / max(page_sz.height(), 1.0))
-            tw = max(1, int(page_sz.width() * scale))
-            th = max(1, int(page_sz.height() * scale))
-            img = self._doc.render(page_idx, QSize(tw, th))
-            if not img.isNull():
-                page = QPixmap(tw, th)
-                page.fill(QColor("white"))
-                p = QPainter(page)
-                p.drawImage(0, 0, img)
-                p.end()
-                canvas = QPixmap(box_w, box_h)
-                canvas.fill(Qt.GlobalColor.transparent)
-                p = QPainter(canvas)
-                p.drawPixmap((box_w - tw) // 2, (box_h - th) // 2, page)
-                p.end()
-                item = self.list_widget.item(page_idx)
-                if item:
-                    item.setIcon(self._make_icon(canvas))
-        if self.render_queue:
-            QTimer.singleShot(8, lambda: self._render_next_thumbnail(token))
+        page_idx = self._next_thumbnail
+        self._next_thumbnail += 1
+        page_sz = self._doc.pagePointSize(page_idx)
+        box_w, box_h = 110, 145
+        scale = min(box_w / max(page_sz.width(), 1.0), box_h / max(page_sz.height(), 1.0))
+        tw = max(1, int(page_sz.width() * scale))
+        th = max(1, int(page_sz.height() * scale))
+        img = self._doc.render(page_idx, QSize(tw, th))
+        if not img.isNull():
+            page = QPixmap(tw, th)
+            page.fill(QColor("white"))
+            p = QPainter(page)
+            p.drawImage(0, 0, img)
+            p.end()
+            canvas = QPixmap(box_w, box_h)
+            canvas.fill(Qt.GlobalColor.transparent)
+            p = QPainter(canvas)
+            p.drawPixmap((box_w - tw) // 2, (box_h - th) // 2, page)
+            p.end()
+            item = self.list_widget.item(page_idx)
+            if item:
+                item.setIcon(self._make_icon(canvas))
+        if self._next_thumbnail < self._doc.pageCount():
+            self._thumbnail_timer.start(8)
 
     @staticmethod
     def _make_icon(pix: QPixmap) -> QIcon:

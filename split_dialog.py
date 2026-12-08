@@ -2,7 +2,6 @@ import os
 from PySide6.QtCore import Qt, QRect, QSize
 from PySide6.QtGui import QPainter, QColor, QFont, QPen
 from PySide6.QtWidgets import (
-    QDialog,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
@@ -13,9 +12,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSlider,
     QLineEdit,
-    QFileDialog,
     QFrame,
-    QMessageBox,
 )
 from pdf_ops import parse_page_ranges
 
@@ -90,18 +87,15 @@ class VisualSplitBar(QWidget):
             curr_x += seg_w
 
 
-class SplitDialog(QDialog):
+class SplitOptions(QWidget):
     def __init__(self, file_path: str, total_pages: int, parent=None):
         super().__init__(parent)
         self.file_path = file_path
         self.total_pages = total_pages
         self.filename = os.path.basename(file_path)
 
-        self.setWindowTitle("Split PDF")
-        self.setMinimumWidth(580)
-        self.resize(580, 540)
         self.setStyleSheet("""
-            QDialog {
+            SplitOptions {
                 background-color: #18181b;
                 color: #e5e5ea;
             }
@@ -383,54 +377,8 @@ class SplitDialog(QDialog):
         self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
 
-        # Output Folder selector
-        folder_layout = QHBoxLayout()
-        folder_layout.setSpacing(8)
-        self.edit_folder = QLineEdit(self)
-        default_dir = os.path.dirname(self.file_path) or os.path.expanduser("~")
-        self.edit_folder.setText(default_dir)
-
-        btn_browse = QPushButton("Browse...", self)
-        btn_browse.setObjectName("SecondaryBtn")
-        btn_browse.clicked.connect(self._browse_folder)
-
-        folder_layout.addWidget(self.edit_folder, 1)
-        folder_layout.addWidget(btn_browse, 0)
-
-        folder_box = QVBoxLayout()
-        folder_box.setSpacing(4)
-        folder_box.addWidget(QLabel("Save split files in folder:", self))
-        folder_box.addLayout(folder_layout)
-        layout.addLayout(folder_box)
-
-        # Dialog Buttons
-        btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(10)
-        btn_layout.addStretch()
-
-        btn_cancel = QPushButton("Cancel", self)
-        btn_cancel.setObjectName("SecondaryBtn")
-        btn_cancel.clicked.connect(self.reject)
-
-        self.btn_split = QPushButton("Split PDF", self)
-        self.btn_split.setObjectName("PrimaryBtn")
-        self.btn_split.clicked.connect(self._on_split_clicked)
-
-        btn_layout.addWidget(btn_cancel)
-        btn_layout.addWidget(self.btn_split)
-        layout.addLayout(btn_layout)
-
         self._on_mode_toggled()
         self._update_preview()
-
-    def _browse_folder(self):
-        folder = QFileDialog.getExistingDirectory(
-            self,
-            "Select Output Folder",
-            self.edit_folder.text() or os.path.dirname(self.file_path),
-        )
-        if folder:
-            self.edit_folder.setText(folder)
 
     def _on_num_splits_changed(self, count: int):
         if count == 2:
@@ -519,46 +467,18 @@ class SplitDialog(QDialog):
             self.split_bar.set_data(self.total_pages, [])
             self.summary_label.setText(f"Result: {self.total_pages} individual 1-page PDF files")
 
-    def _on_split_clicked(self):
-        folder = self.edit_folder.text().strip()
-        if not folder or not os.path.isdir(folder):
-            QMessageBox.warning(self, "Invalid Folder", "Please choose a valid output folder.")
-            return
-
-        if self.radio_cut.isChecked():
-            k = self.spin_num_splits.value()
-            if k > 2:
-                text = self.edit_cut_points.text().strip()
-                try:
-                    cuts = [int(c.strip()) for c in text.split(",") if c.strip()]
-                    if not cuts:
-                        raise ValueError("Please enter at least one cut page.")
-                except Exception as e:
-                    QMessageBox.warning(self, "Invalid Cut Pages", f"Please check your cut page syntax:\n{e}")
-                    return
-        elif self.radio_ranges.isChecked():
-            text = self.edit_ranges.text().strip()
-            try:
-                ranges = parse_page_ranges(text, self.total_pages)
-                if not ranges:
-                    raise ValueError("No ranges specified.")
-            except Exception as e:
-                QMessageBox.warning(self, "Invalid Ranges", f"Please check your page ranges syntax:\n{e}")
-                return
-
-        self.accept()
-
-    def get_split_parameters(self):
-        folder = self.edit_folder.text().strip()
-        if self.radio_cut.isChecked():
-            k = self.spin_num_splits.value()
-            if k == 2:
-                return "at_page", self.spin_split_page.value(), folder
-            else:
-                cuts = [int(c.strip()) for c in self.edit_cut_points.text().split(",") if c.strip()]
-                return "cut_points", cuts, folder
-        elif self.radio_ranges.isChecked():
-            ranges = parse_page_ranges(self.edit_ranges.text().strip(), self.total_pages)
-            return "ranges", ranges, folder
-        else:
-            return "all", None, folder
+    def parameters(self):
+        if self.radio_all.isChecked():
+            return {}
+        if self.radio_ranges.isChecked():
+            ranges = parse_page_ranges(self.edit_ranges.text(), self.total_pages)
+            if not ranges:
+                raise ValueError("Enter at least one page range.")
+            return {"ranges": ranges}
+        if self.spin_num_splits.value() == 2:
+            return {"split_at": self.spin_split_page.value()}
+        cuts = [int(c.strip()) for c in self.edit_cut_points.text().split(",") if c.strip()]
+        if (len(set(cuts)) != self.spin_num_splits.value() - 1
+                or any(c < 1 or c >= self.total_pages for c in cuts)):
+            raise ValueError("Enter one distinct cut page between each pair of parts.")
+        return {"cut_points": sorted(cuts)}

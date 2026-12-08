@@ -1,0 +1,41 @@
+"""Shared outline icons for document tools and workspace controls."""
+from functools import lru_cache
+
+from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+
+PATHS = {
+    "merge": "M4 4v3c0 4 8 3 8 8 M20 4v3c0 4-8 3-8 8 M12 14v7m-4-4 4 4 4-4",
+    "split": "M12 21v-6c0-5-7-4-7-9V3m-3 3 3-3 3 3 M12 15c0-5 7-4 7-9V3m-3 3 3-3 3 3",
+    "compress": "M3 3l6 6m-5 0h5V4 M21 3l-6 6m5 0h-5V4 M3 21l6-6m-5 0h5v5 M21 21l-6-6m5 0h-5v5",
+    "pages": "M8 3h9l3 3v12H8z M4 7v15h12 M12 10h4m-4 4h4",
+    "rotate": "M7 8a7 7 0 1 1-1 9 M3 8h5V3 M10 10h5v7h-5z",
+    "handout": "M3 4h18v16H3z M6 7h5v4H6z M14 7h4m-4 3h4 M6 14h5v3H6z M14 14h4m-4 3h4",
+    "text": "M5 2h9l5 5v15H5z M14 2v6h5 M8 12h8m-8 4h6",
+    "images": "M3 5h18v14H3z M4 17l5-6 4 4 3-3 5 5 M15 9h.2",
+    "convert": "M7 3h13v15H7z M3 7v15h13 M8 14l4-5 6 6",
+    "security": "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
+    "sidebar": "M3 4h18v16H3z M9 4v16 M5.5 8h1m-1 4h1",
+    "radial": "M12 2a10 10 0 1 0 .01 0 M12 8a4 4 0 1 0 .01 0 M12 2v6m10 4h-6m-4 10v-6M2 12h6",
+    "smooth": "M4 8l4-4 4 4 M8 4v12 M12 16l4 4 4-4 M16 20V8",
+    "tools": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    "close": "M6 6l12 12M18 6L6 18",
+    "new": "M12 5v14 M5 12h14",
+    "document": "M5 2h9l5 5v15H5z M14 2v6h5",
+    "recent": "M12 3a9 9 0 1 1-7.9 4.6 M2 4v5h5 M12 7v5l4 2",
+    "open": "M3 18V5h7l2 3h8v3 M3 19l3-8h16l-3 8z",
+}
+
+
+@lru_cache(maxsize=64)
+def icon(kind, color="#bed0ee"):
+    data = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            f'<path d="{PATHS[kind]}" fill="none" stroke="{color}" stroke-width="1.65" '
+            'stroke-linejoin="round" stroke-linecap="round"/></svg>')
+    image = QPixmap(64, 64)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    QSvgRenderer(QByteArray(data.encode())).render(painter)
+    painter.end()
+    return QIcon(image)

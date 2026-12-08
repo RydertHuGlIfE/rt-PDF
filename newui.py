@@ -1,8 +1,9 @@
+import math
 
-from PySide6.QtCore import Qt, QPointF, QRectF, QSize, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import Qt, QEvent, QPoint, QPointF, QRectF, QSize, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
-    QButtonGroup, QColorDialog, QFrame, QGridLayout, QGraphicsDropShadowEffect,
+    QApplication, QButtonGroup, QColorDialog, QFrame, QGridLayout, QGraphicsDropShadowEffect,
     QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox, QVBoxLayout
 )
 
@@ -91,10 +92,100 @@ def draw_vector_icon(kind: str, color: str = "#e5e5ea", size: int = 20) -> QIcon
     return QIcon(pm)
 
 
-class DrawboardToolRail(QFrame):
-    """Slim 54px vertical Drawboard-style tool rail docked on the right."""
+class MarkupPalette(QFrame):
     toolSelected = Signal(object)
-    popoverRequested = Signal()
+    popoverRequested = Signal(object)
+
+    def build_buttons(self, size):
+        self.group = QButtonGroup(self)
+        self.buttons = {}
+        tools = (
+            (ToolType.HAND, "hand", "Pan / Scroll (Esc)"),
+            (ToolType.TEXT_EDIT, "text_edit", "Edit PDF Text (T)"),
+            (ToolType.TEXT_ADD, "text_add", "Add Text"),
+            (ToolType.PEN, "pen", "Pen (P)"),
+            (ToolType.HIGHLIGHTER, "highlighter", "Highlighter (H)"),
+            (ToolType.ERASER, "eraser", "Eraser (E)"),
+            (ToolType.RECTANGLE, "rect", "Rectangle (R)"),
+        )
+
+        for t, icon_name, tip in tools:
+            btn = QPushButton(self)
+            btn.setObjectName("RailBtn")
+            btn.setCheckable(True)
+            btn.setFixedSize(size, size)
+            btn.setIcon(draw_vector_icon(icon_name))
+            btn.setIconSize(QSize(20, 20))
+            btn.setToolTip(tip)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _, tool=t: self._on_btn_clicked(tool))
+            self.group.addButton(btn)
+            self.buttons[t] = btn
+
+        self.set_tool_checked(ToolType.HAND)
+
+    def _on_btn_clicked(self, tool):
+        if tool == self._last_tool and tool in (ToolType.PEN, ToolType.HIGHLIGHTER, ToolType.RECTANGLE):
+            self.popoverRequested.emit(self.buttons[tool])
+        self.toolSelected.emit(tool)
+
+    def set_tool_checked(self, tool):
+        self.buttons[tool].setChecked(True)
+        self._last_tool = tool
+
+
+class RadialToolbar(MarkupPalette):
+    dragged = Signal(QPoint)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(150, 150)
+        self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
+        self.setStyleSheet("""
+            RadialToolbar { background: #1c1e24; border: 1px solid #484c57; border-radius: 75px; }
+            QPushButton { background: #292d35; color: white; border: 0; border-radius: 17px; }
+            QPushButton:hover { background: #414855; }
+            QPushButton:checked { background: #275dc7; }
+        """)
+        self.build_buttons(34)
+        for i, button in enumerate(self.buttons.values()):
+            angle = 2 * math.pi * i / len(self.buttons) - math.pi / 2
+            button.move(round(58 + 51 * math.cos(angle)), round(58 + 51 * math.sin(angle)))
+        self.btn_props = QPushButton("•••", self)
+        self.btn_props.setFixedSize(34, 34)
+        self.btn_props.move(58, 58)
+        self.btn_props.setToolTip("Click for stroke settings · drag to move")
+        self.btn_props.setAccessibleName("Stroke settings and palette drag handle")
+        self.btn_props.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.btn_props.clicked.connect(lambda: self.popoverRequested.emit(self.btn_props))
+        self._press = None
+        self._dragging = False
+        self.btn_props.installEventFilter(self)
+        self.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._press = event.globalPosition().toPoint()
+            self._origin = self.pos()
+            self._dragging = False
+        elif kind == QEvent.Type.MouseMove and self._press is not None:
+            delta = event.globalPosition().toPoint() - self._press
+            if self._dragging or delta.manhattanLength() >= QApplication.startDragDistance():
+                self._dragging = True
+                self.btn_props.setDown(False)
+                self.dragged.emit(self._origin + delta)
+                return True
+        elif kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            self._press = None
+            if self._dragging:
+                self._dragging = False
+                return True
+        return super().eventFilter(watched, event)
+
+
+class DrawboardToolRail(MarkupPalette):
+    """Slim 54px vertical Drawboard-style tool rail docked on the right."""
     presetSelected = Signal(object, QColor, float, float)
     undoRequested = Signal()
     redoRequested = Signal()
@@ -126,36 +217,9 @@ class DrawboardToolRail(QFrame):
         layout.setContentsMargins(8, 12, 8, 12)
         layout.setSpacing(6)
 
-        self.group = QButtonGroup(self)
-        self.group.setExclusive(True)
-        self.buttons = {}
-
-        tools = [
-            (ToolType.HAND, "hand", "Pan / Scroll (Esc)"),
-            (ToolType.TEXT_EDIT, "text_edit", "Edit PDF Text (T)"),
-            (ToolType.TEXT_ADD, "text_add", "Add Text"),
-            (ToolType.PEN, "pen", "Pen (P)"),
-            (ToolType.HIGHLIGHTER, "highlighter", "Highlighter (H)"),
-            (ToolType.ERASER, "eraser", "Eraser (E)"),
-            (ToolType.RECTANGLE, "rect", "Rectangle (R)"),
-        ]
-
-        for t, icon_name, tip in tools:
-            btn = QPushButton(self)
-            btn.setObjectName("RailBtn")
-            btn.setCheckable(True)
-            btn.setFixedSize(38, 38)
-            btn.setIcon(draw_vector_icon(icon_name))
-            btn.setIconSize(QSize(20, 20))
-            btn.setToolTip(tip)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _, tool=t: self._on_btn_clicked(tool))
-            self.group.addButton(btn)
-            self.buttons[t] = btn
-            layout.addWidget(btn)
-
-        self.buttons[ToolType.HAND].setChecked(True)
-        self._last_tool = ToolType.HAND
+        self.build_buttons(38)
+        for button in self.buttons.values():
+            layout.addWidget(button)
 
         sep = QFrame(self)
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -191,7 +255,7 @@ class DrawboardToolRail(QFrame):
         self.btn_props.setFixedSize(38, 30)
         self.btn_props.setToolTip("Stroke Width, Opacity & Colors (A)")
         self.btn_props.setStyleSheet("QPushButton#RailBtn { color: #a1a1aa; font-weight: 800; }")
-        self.btn_props.clicked.connect(self.popoverRequested.emit)
+        self.btn_props.clicked.connect(lambda: self.popoverRequested.emit(self.btn_props))
         layout.addWidget(self.btn_props)
 
         layout.addStretch()
@@ -210,22 +274,10 @@ class DrawboardToolRail(QFrame):
             b.clicked.connect(sig.emit)
             layout.addWidget(b)
 
-    def _on_btn_clicked(self, tool: ToolType):
-        if tool == self._last_tool and tool in (ToolType.PEN, ToolType.HIGHLIGHTER, ToolType.RECTANGLE):
-            self.popoverRequested.emit()
-        self._last_tool = tool
-        self.toolSelected.emit(tool)
-
     def _apply_preset(self, tool: ToolType, color: QColor, width: float, opacity: float):
         self.buttons[tool].setChecked(True)
         self._last_tool = tool
         self.presetSelected.emit(tool, color, width, opacity)
-
-    def set_tool_checked(self, tool: ToolType):
-        if tool in self.buttons:
-            self.buttons[tool].setChecked(True)
-            self._last_tool = tool
-
 
 class ToolPopover(QFrame):
     """Floating Drawboard-style properties card with 4x2 color grid."""

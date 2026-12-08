@@ -1,19 +1,21 @@
 import sys
 import os
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QEvent, QSettings, QPoint, QSize
 from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QFileDialog, QMessageBox,
     QStackedWidget, QSplitter, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QLineEdit, QSpinBox, QFrame, QSizePolicy
+    QLabel, QPushButton, QLineEdit, QSpinBox, QTabBar, QSizePolicy, QToolButton, QMenu, QListWidget, QListWidgetItem, QStyle
 )
 
+from ui_icons import icon
 from homepage import HomePage
+from toolkit import ToolPage, TOOLS
 from smooth_pdf import SmoothPdfViewer
 from annotation import ToolType
 from sidebar import ThumbnailSidebar
-from newui import DrawboardToolRail, ToolPopover
+from newui import DrawboardToolRail, ToolPopover, RadialToolbar
 
 
 BG = "#0f0f12"
@@ -25,101 +27,12 @@ TEXT_SECONDARY = "#94a3b8"
 BORDER = "#2a2a30"
 
 
-class TabButton(QPushButton):
-    closed = Signal(int)    # tab index
-    MAX_WIDTH = 220
-
-    def __init__(self, title, idx, parent=None):
-        super().__init__(title, parent)
-        self.idx = idx
-        self.setCheckable(True)
-        self.setFixedHeight(32)
-        self.setMinimumWidth(80)
-        self.setMaximumWidth(self.MAX_WIDTH)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-
-        # Close (×) button inside the tab
-        self.btn_close = QPushButton("×", self)
-        self.btn_close.setFixedSize(20, 20)
-        self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.setStyleSheet("""
-            QPushButton {
-                background: transparent; color: #a1a1aa; border: none;
-                border-radius: 4px; font-size: 14px; font-weight: 700;
-            }
-            QPushButton:hover {
-                background-color: #32323b; color: #f87171;
-            }
-        """)
-        self.btn_close.clicked.connect(lambda: self.closed.emit(self.idx))
-
-        # Lay out: title text on left, close × on right (no stretch)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 0, 6, 0)
-        lay.setSpacing(4)
-        self.setText("")
-        self._title_label = QLabel(self)
-        self._title_label.setStyleSheet("color: #f3f4f6; font-size: 12.5px; font-weight: 600; background: transparent;")
-        self._title_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        lay.addWidget(self._title_label, 0)
-        lay.addWidget(self.btn_close, 0)
-
-        self._set_elided_title(title)
-
-    def _set_elided_title(self, title: str):
-        fm = self.fontMetrics()
-        available = self.MAX_WIDTH - 8 - 6 - 4 - 20 - 8  # margins + spacing + close btn + padding
-        elided = fm.elidedText(title, Qt.TextElideMode.ElideRight, max(available, 40))
-        self._title_label.setText(elided)
-        self._title_label.setToolTip(title if elided != title else "")
-
-    def setText(self, title):
-        # Keep button text empty; update the title label instead
-        if hasattr(self, '_title_label'):
-            self._set_elided_title(title)
-        else:
-            super().setText(title)
-
-
-class Tabbar(QFrame):
-    tabSelected = Signal(int)
-    tabCloseRequested = Signal(int)
-    newTabRequested = Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.btn_new = QPushButton(" + ", self)
-        self.tab_buttons = []
-
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
-        lay.setSpacing(2)
-        lay.addWidget(self.btn_new)
-        lay.addStretch()
-
-        self.btn_new.clicked.connect(self.newTabRequested.emit)
-        self.btn_new.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_new.setFixedSize(32, 32)
-        self.btn_new.setStyleSheet("""
-            QPushButton {
-                background-color: #23232a; color: #f3f4f6;
-                border: 1px solid #3f3f46; border-radius: 8px;
-                font-size: 16px; font-weight: 700;
-            }
-            QPushButton:hover {
-                background-color: #3b82f6; color: #ffffff;
-            }
-        """)
-
-
 class ViewerPage(QWidget):
     openRequested = Signal()
     saveRequested = Signal()
     saveAsRequested = Signal()
-    homeRequested = Signal()
     dirtyChanged = Signal(bool)
-    titleChanged = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
 
@@ -176,26 +89,21 @@ class ViewerPage(QWidget):
         h_layout.setContentsMargins(12, 0, 14, 0)
         h_layout.setSpacing(6)
 
-        self.btn_back_home = QPushButton("← Home", self)
-        self.btn_back_home.setObjectName("HeaderBtn")
-        self.btn_back_home.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_back_home.clicked.connect(self.homeRequested.emit)
-        h_layout.addWidget(self.btn_back_home)
-
-        self.btn_sidebar = QPushButton("Pages", self)
+        self.btn_sidebar = QPushButton(icon("sidebar"), "", self)
         self.btn_sidebar.setObjectName("HeaderBtn")
+        self.btn_sidebar.setFixedSize(38, 34)
+        self.btn_sidebar.setStyleSheet("padding: 0;")
+        self.btn_sidebar.setAccessibleName("Page thumbnails")
+        self.btn_sidebar.setToolTip("Page thumbnails (F4)")
         self.btn_sidebar.setCheckable(True)
         self.btn_sidebar.setChecked(True)
-        self.btn_sidebar.setToolTip("Toggle Pages Sidebar (F4)")
-        self.btn_sidebar.setCursor(Qt.CursorShape.PointingHandCursor)
         h_layout.addWidget(self.btn_sidebar)
 
         self.doc_title = QLabel("Untitled", self)
         self.doc_title.setObjectName("HeaderTitle")
         h_layout.addSpacing(8)
-        h_layout.addWidget(self.doc_title)
-
-        h_layout.addStretch()
+        self.doc_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        h_layout.addWidget(self.doc_title, 1)
 
         self.btn_open = QPushButton("Open", self)
         self.btn_open.setObjectName("HeaderBtn")
@@ -203,13 +111,24 @@ class ViewerPage(QWidget):
         self.btn_open.clicked.connect(self.openRequested.emit)
         h_layout.addWidget(self.btn_open)
 
-        self.btn_smooth = QPushButton("Smooth", self)
-        self.btn_smooth.setObjectName("HeaderBtn")
-        self.btn_smooth.setCheckable(True)
-        self.btn_smooth.setChecked(True)
-        self.btn_smooth.setToolTip("Toggle Smooth Scrolling")
-        self.btn_smooth.setCursor(Qt.CursorShape.PointingHandCursor)
-        h_layout.addWidget(self.btn_smooth)
+        tools_button = QToolButton()
+        tools_button.setIcon(icon("tools"))
+        tools_button.setAccessibleName("Viewer tools")
+        tools_button.setToolTip("Viewer tools")
+        tools_button.setFixedSize(38, 34)
+        tools_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        tools_button.setStyleSheet("""
+            QToolButton { background: transparent; border: 0; border-radius: 6px; }
+            QToolButton:hover { background: #292d35; }
+            QToolButton::menu-indicator { image: none; }
+        """)
+        tools_menu = QMenu(tools_button)
+        self.btn_radial = tools_menu.addAction(icon("radial"), "Radial toolbar")
+        self.btn_smooth = tools_menu.addAction(icon("smooth"), "Smooth scrolling")
+        for action in (self.btn_radial, self.btn_smooth):
+            action.setCheckable(True)
+        tools_button.setMenu(tools_menu)
+        h_layout.addWidget(tools_button)
 
         self.btn_save_as = QPushButton("Save As", self)
         self.btn_save_as.setObjectName("HeaderBtn")
@@ -231,7 +150,7 @@ class ViewerPage(QWidget):
         self.viewer_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.viewer_splitter.addWidget(self.sidebar)
         self.viewer_splitter.addWidget(self.viewer)
-        self.viewer_splitter.setCollapsible(0, True)
+        self.viewer_splitter.setCollapsible(0, False)
         self.viewer_splitter.setCollapsible(1, False)
         self.viewer_splitter.setSizes([165, 980])
         self.viewer_splitter.setStyleSheet(f"""
@@ -245,7 +164,7 @@ class ViewerPage(QWidget):
         viewer_layout.setSpacing(0)
         viewer_layout.addWidget(self.header, 0)
 
-        workspace = QWidget(self.viewer_page)
+        self.workspace = workspace = QWidget(self.viewer_page)
         ws_layout = QHBoxLayout(workspace)
         ws_layout.setContentsMargins(0, 0, 0, 0)
         ws_layout.setSpacing(0)
@@ -256,7 +175,19 @@ class ViewerPage(QWidget):
         viewer_layout.addWidget(workspace, 1)
 
         # Floating Tool Properties Popover
-        self.tool_popover = ToolPopover(self.viewer_page)
+        self.radial = RadialToolbar(workspace)
+        self.tool_popover = ToolPopover(workspace)
+        self._anchor = None
+        self._wheel_position = None
+        self.radial.dragged.connect(self._move_wheel)
+        self.radial.toolSelected.connect(self._on_tool_selected)
+        self.radial.popoverRequested.connect(self._toggle_popover)
+        self.settings = QSettings("rt-PDF", "rt-PDF")
+        self.btn_radial.setChecked(self.settings.value("radialToolbar", False, type=bool))
+        self._set_radial(self.btn_radial.isChecked())
+        self.btn_radial.toggled.connect(self._set_radial)
+        workspace.installEventFilter(self)
+        self.tool_rail.installEventFilter(self)
         self.tool_popover.colorChanged.connect(self.viewer.set_color)
         self.tool_popover.widthChanged.connect(self.viewer.set_stroke_width)
         self.tool_popover.opacityChanged.connect(self.viewer.set_opacity)
@@ -268,11 +199,13 @@ class ViewerPage(QWidget):
         self.tool_rail.redoRequested.connect(self.viewer.redo)
 
         # Internal wiring
+        self.btn_sidebar.toggled.connect(self._set_sidebar)
+        self.btn_smooth.toggled.connect(self._set_smooth)
         self.sidebar.pageSelected.connect(self.viewer.scroll_to_page)
-        self.sidebar.visibilityToggled.connect(self.btn_sidebar.setChecked)
+        self.btn_smooth.setChecked(self.settings.value("smoothScrolling", True, type=bool))
+        self._set_smooth(self.btn_smooth.isChecked())
         self.viewer.pageChanged.connect(self.sidebar.set_current_page)
         self.viewer.dirtyChanged.connect(self.dirtyChanged.emit)
-        self.viewer.pageChanged.connect(lambda _: self.titleChanged.emit())
 
         # Page layout
         root = QVBoxLayout(self)
@@ -280,17 +213,80 @@ class ViewerPage(QWidget):
         root.setSpacing(0)
         root.addWidget(self.viewer_page)
 
+    def _set_sidebar(self, visible):
+        self.sidebar.setVisible(visible)
+        if visible and self.viewer_splitter.sizes()[0] == 0:
+            self.viewer_splitter.setSizes([160, max(1, self.viewer_splitter.width() - 160)])
+
+    def _move_wheel(self, point):
+        self._wheel_position = point
+        self._position_tools()
+
+    def _set_smooth(self, enabled):
+        self.settings.setValue("smoothScrolling", enabled)
+        self.viewer.smooth_scroll = enabled
+        if not enabled:
+            self.viewer.stop_scrolling()
+
+    def _set_radial(self, enabled):
+        self.settings.setValue("radialToolbar", enabled)
+        self.tool_popover.hide()
+        self._anchor = None
+        self.tool_rail.setVisible(not enabled)
+        self.radial.setVisible(enabled)
+        self._position_tools()
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show):
+            self._position_tools()
+        return super().eventFilter(watched, event)
+
+    def _position_tools(self):
+        area = self.workspace
+        if self.btn_radial.isChecked():
+            right = max(0, area.width() - self.radial.width())
+            bottom = max(0, area.height() - self.radial.height())
+            point = self._wheel_position
+            if point is None:
+                point = QPoint(max(0, right - 18), bottom // 2)
+            self.radial.move(max(0, min(right, point.x())), max(0, min(bottom, point.y())))
+            self.radial.raise_()
+        if self._anchor is None:
+            return
+        palette = self.radial if self.btn_radial.isChecked() else self.tool_rail
+        center = self._anchor.mapTo(area, self._anchor.rect().center())
+        panel = self.tool_popover
+        x = palette.x() - panel.width() - 8
+        if x < 0 and self.btn_radial.isChecked():
+            x = palette.geometry().right() + 8
+        y = center.y() - panel.height() // 2
+        panel.move(max(0, min(x, area.width() - panel.width())),
+                   max(0, min(y, area.height() - panel.height())))
+        panel.raise_()
+
     def _on_tool_selected(self, tool):
+        if self.viewer.current_tool != tool:
+            self.tool_popover.hide()
+            self._anchor = None
+        self.tool_rail.set_tool_checked(tool)
+        self.radial.set_tool_checked(tool)
         self.viewer.set_tool(tool)
 
-    def _toggle_popover(self):
+    def _toggle_popover(self, anchor=None):
         if self.tool_popover.isVisible():
             self.tool_popover.hide()
-        else:
-            self.tool_popover.show()
-            self.tool_popover.raise_()
+            self._anchor = None
+            return
+        palette = self.radial if self.btn_radial.isChecked() else self.tool_rail
+        self._anchor = anchor or palette.buttons[self.viewer.current_tool]
+        self.tool_popover.sync_values(self.viewer.current_color, self.viewer.current_width,
+                                      self.viewer.current_opacity)
+        self.tool_popover.adjustSize()
+        self._position_tools()
+        self.tool_popover.show()
 
     def _on_preset_selected(self, tool, color, width, opacity):
+        self._on_tool_selected(tool)
         self.viewer.apply_preset(tool, color, width, opacity)
         self.tool_popover.sync_values(color, width, opacity)
 
@@ -333,402 +329,315 @@ class PDFReader(QMainWindow):
             }}
         """)
 
-        # Tab state
-        self.tabs = []            # list of dicts: {id, title, path, widget, is_home, dirty}
-        self._tab_actions = []    # Alt+1..9 QActions
-
-        # Central layout: tabbar on top, stacked content below
         central = QWidget(self)
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-
-        self.tabbar = Tabbar(self)
-        self.tabbar.setFixedHeight(40)
-        self.tabbar.setStyleSheet(f"""
-            Tabbar {{
-                background-color: {SURFACE};
-                border-bottom: 1px solid {BORDER};
-            }}
+        strip = QHBoxLayout()
+        strip.setContentsMargins(8, 5, 8, 5)
+        strip.setSpacing(5)
+        self.tabbar = QTabBar()
+        self.tabbar.setTabsClosable(True)
+        self.tabbar.setUsesScrollButtons(True)
+        self.tabbar.setExpanding(False)
+        self.tabbar.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabbar.setDrawBase(False)
+        self.tabbar.setStyleSheet("""
+            QTabBar::tab { color: #a6aab4; background: #181a20; padding: 8px 12px;
+                           margin-right: 3px; border-radius: 11px; max-width: 210px; }
+            QTabBar::tab:hover:!selected { background: #252832; }
+            QTabBar::tab:selected { color: white; background: #30343e; }
         """)
-        root.addWidget(self.tabbar)
-
+        layout_button = QToolButton()
+        layout_button.setIcon(icon("sidebar"))
+        layout_button.setToolTip("Tab layout")
+        layout_button.setAccessibleName("Tab layout")
+        layout_button.setFixedSize(30, 30)
+        layout_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(layout_button)
+        self.vertical_action = menu.addAction("Vertical tabs")
+        self.vertical_action.setCheckable(True)
+        layout_button.setMenu(menu)
+        strip.addWidget(layout_button)
+        strip.addWidget(self.tabbar)
+        add = QPushButton(icon("new"), "")
+        add.setStyleSheet("QPushButton { background: #242c3a; border: 1px solid #35435a; border-radius: 8px; } QPushButton:hover { background: #354760; }")
+        add.setAccessibleName("New tab")
+        add.setToolTip("New tab (Ctrl+T)")
+        add.setFixedSize(30, 30)
+        add.clicked.connect(self.new_tab)
+        strip.addWidget(add)
+        strip.addStretch()
+        root.addLayout(strip)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self.vertical_tabs = QListWidget()
+        self.vertical_tabs.setAccessibleName("Vertical tabs")
+        self._tabs_expanded = False
+        self.vertical_tabs.setFixedWidth(46)
+        self.vertical_tabs.installEventFilter(self)
+        self.vertical_tabs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.vertical_tabs.setStyleSheet("""
+            QListWidget { background: #17191f; border: 0; padding: 5px; outline: 0; }
+            QListWidget::item { border-radius: 10px; }
+            QListWidget::item:hover { background: #252832; }
+            QListWidget::item:selected { background: #30343e; }
+        """)
+        self.vertical_tabs.currentRowChanged.connect(self.tabbar.setCurrentIndex)
+        body.addWidget(self.vertical_tabs)
+        self.tab_divider = QWidget()
+        self.tab_divider.setFixedWidth(1)
+        self.tab_divider.setStyleSheet("background: #3c414d;")
+        body.addWidget(self.tab_divider)
         self.pages = QStackedWidget()
-        root.addWidget(self.pages, 1)
+        body.addWidget(self.pages, 1)
+        root.addLayout(body, 1)
+        self.vertical_action.toggled.connect(self._set_vertical_tabs)
+        vertical = QSettings("rt-PDF", "rt-PDF").value("verticalTabs", False, type=bool)
+        self.vertical_action.setChecked(vertical)
+        self._set_vertical_tabs(vertical)
+        self.tabbar.currentChanged.connect(self.switch_tab)
+        self.tabbar.tabCloseRequested.connect(self.close_tab)
+        self.new_tab()
 
-        # Wire tabbar
-        self.tabbar.newTabRequested.connect(self.new_tab)
+        self._bind_action("New tab", "Ctrl+T", self.new_tab)
+        self._bind_action("Close tab", "Ctrl+W", lambda: self.close_tab(self.tabbar.currentIndex()))
+        self._bind_action("Open PDF", "Ctrl+O", self.open_pdf_in_current_tab)
+        for i in range(9):
+            self._bind_action(f"Tab {i + 1}", f"Alt+{i + 1}",
+                              lambda checked=False, idx=i: self.tabbar.setCurrentIndex(idx))
+        for name, seq, slot in (
+            ("Pages", "F4", lambda page: page.btn_sidebar.click()),
+            ("Save", "Ctrl+S", lambda page: self.save_document(page)),
+            ("Save as", "Ctrl+Shift+S", lambda page: self.save_document(page, save_as=True)),
+            ("Zoom in", QKeySequence.StandardKey.ZoomIn, lambda page: page.viewer.zoomin()),
+            ("Zoom out", QKeySequence.StandardKey.ZoomOut, lambda page: page.viewer.zoomout()),
+            ("Fit width", "Ctrl+0", lambda page: page.viewer.fit_width()),
+            ("Undo", QKeySequence.StandardKey.Undo, lambda page: page.viewer.undo()),
+            ("Redo", QKeySequence.StandardKey.Redo, lambda page: page.viewer.redo()),
+        ):
+            action = self._bind_action(name, seq, lambda checked=False, fn=slot: fn(self.pages.currentWidget()))
+            action.setEnabled(False)
+            self.pages.currentChanged.connect(
+                lambda _, act=action: act.setEnabled(isinstance(self.pages.currentWidget(), ViewerPage)))
 
-        # Start with one home tab
-        self.add_tab(is_home=True)
+    def _bind_action(self, name, sequence, slot):
+        action = QAction(name, self)
+        action.setShortcut(QKeySequence(sequence))
+        action.triggered.connect(slot)
+        self.addAction(action)
+        return action
 
-        # Legacy key bindings (non-tab)
-        self._bind_action("Sidebar", QKeySequence("F4"), lambda: self._toggle_active_sidebar())
-        self._bind_action("Zoom In", QKeySequence.StandardKey.ZoomIn, self.zoomin)
-        self._bind_action("Zoom Out", QKeySequence.StandardKey.ZoomOut, self.zoomout)
-        self._bind_action("Fit Width", QKeySequence("Ctrl+0"), self.fit_to_width)
-        self._bind_action("Undo", QKeySequence.StandardKey.Undo, self.undo_active)
-        self._bind_action("Redo", QKeySequence.StandardKey.Redo, self.redo_active)
-    def _bind_action(self, name: str, seq, slot):
-        act = QAction(name, self)
-        act.setShortcut(seq)
-        act.triggered.connect(slot)
-        self.addAction(act)
-        return act
+    def eventFilter(self, watched, event):
+        if watched is self.vertical_tabs:
+            if event.type() == QEvent.Type.Enter:
+                self._expand_vertical_tabs(True)
+            elif event.type() == QEvent.Type.Leave:
+                self._expand_vertical_tabs(False)
+        return super().eventFilter(watched, event)
 
+    def _expand_vertical_tabs(self, expanded):
+        self._tabs_expanded = expanded
+        self.vertical_tabs.setFixedWidth(210 if expanded else 46)
+        for index in range(self.vertical_tabs.count()):
+            row = self.vertical_tabs.itemWidget(self.vertical_tabs.item(index))
+            row.title_label.setVisible(expanded)
+            row.close_button.setVisible(expanded)
 
-    # ---------- Tab Management ----------
+    def _set_vertical_tabs(self, enabled):
+        QSettings("rt-PDF", "rt-PDF").setValue("verticalTabs", enabled)
+        self.tabbar.setVisible(not enabled)
+        self.vertical_tabs.setVisible(enabled)
+        self.tab_divider.setVisible(enabled)
+        if not enabled:
+            self._expand_vertical_tabs(False)
+        if enabled:
+            self.vertical_tabs.setCurrentRow(self.tabbar.currentIndex())
 
-    def add_tab(self, is_home=True, path=None):
-        idx = len(self.tabs)
-        if is_home:
-            widget = HomePage(self)
-            widget.openRequested.connect(lambda: self.open_pdf_in_current_tab())
-            widget.pdfSelected.connect(lambda p: self.open_pdf_in_current_tab(p))
-            self.tabs.append({
-                "id": idx, "title": "Home", "path": None,
-                "widget": widget, "is_home": True, "dirty": False,
-            })
-        else:
-            widget = ViewerPage(self)
-            widget.openRequested.connect(lambda: self.open_pdf_in_current_tab())
-            widget.saveRequested.connect(lambda: self.save_pdf_current_tab())
-            widget.saveAsRequested.connect(lambda: self.save_as_pdf_current_tab())
-            widget.homeRequested.connect(lambda: self.show_home_in_current_tab(widget))
-            widget.dirtyChanged.connect(lambda dirty: self._on_tab_dirty(widget, dirty))
-            widget.titleChanged.connect(lambda: self._refresh_tab_title(widget))
+    def _close_button(self, widget):
+        button = QToolButton()
+        button.setIcon(icon("close"))
+        button.setIconSize(QSize(14, 14))
+        button.setFixedSize(22, 22)
+        button.setAccessibleName("Close tab")
+        button.setToolTip("Close tab")
+        button.setStyleSheet("""
+            QToolButton { background: transparent; border: 0; border-radius: 11px; }
+            QToolButton:hover { background: #505665; }
+            QToolButton:pressed { background: #626a7c; }
+        """)
+        button.clicked.connect(lambda: self.close_tab(self.pages.indexOf(widget)))
+        return button
 
-            if path and os.path.isfile(path):
-                viewer = widget.viewer
-                if not viewer.load(path):
-                    QMessageBox.warning(self, "Error", "Can't open PDF.")
-                    return
-                self.tabs.append({
-                    "id": idx, "title": os.path.basename(path), "path": path,
-                    "widget": widget, "is_home": False, "dirty": False,
-                })
-                widget.sidebar.load_document(viewer.doc)
-            else:
-                widget = HomePage(self)
-                widget.openRequested.connect(lambda: self.open_pdf_in_current_tab())
-                widget.pdfSelected.connect(lambda p: self.open_pdf_in_current_tab(p))
-                self.tabs.append({
-                    "id": idx, "title": "Home", "path": None,
-                    "widget": widget, "is_home": True, "dirty": False,
-                })
+    def _update_vertical_title(self, index):
+        item = self.vertical_tabs.item(index)
+        row = self.vertical_tabs.itemWidget(item)
+        title = self.tabbar.tabText(index)
+        label = row.title_label
+        label.setText(label.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, 131))
+        row.setToolTip(self.tabbar.tabToolTip(index))
 
-        self.pages.addWidget(widget)
-
-        btn = TabButton(self.tabs[-1]["title"], idx, self)
-        btn.clicked.connect(lambda _, i=idx: self.switch_tab(i))
-        btn.closed.connect(lambda: self.close_tab(idx))
-        self.tabbar.tab_buttons.append(btn)
-        self.tabbar.layout().insertWidget(self.tabbar.layout().count() - 1, btn)
-
+    def _insert(self, widget, title, idx=None):
+        if idx is None:
+            idx = self.tabbar.count()
+        self.pages.insertWidget(idx, widget)
+        self.tabbar.insertTab(idx, icon(widget.tool if isinstance(widget, ToolPage) else "document" if isinstance(widget, ViewerPage) else "tools"), title)
+        self.tabbar.setTabToolTip(idx, title)
+        preferred = self.tabbar.style().styleHint(QStyle.StyleHint.SH_TabBar_CloseButtonPosition)
+        if preferred == QTabBar.ButtonPosition.LeftSide.value:
+            self.tabbar.setTabButton(idx, QTabBar.ButtonPosition.LeftSide, None)
+        self.tabbar.setTabButton(idx, QTabBar.ButtonPosition.RightSide, self._close_button(widget))
+        item = QListWidgetItem()
+        item.setSizeHint(QSize(0, 38))
+        self.vertical_tabs.insertItem(idx, item)
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(9, 0, 5, 0)
+        mark = QLabel()
+        mark.setPixmap(self.tabbar.tabIcon(idx).pixmap(16, 16))
+        row.title_label = QLabel()
+        row.title_label.setStyleSheet("color: #e5e5ea;")
+        for label in (mark, row.title_label):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout.addWidget(mark)
+        layout.addWidget(row.title_label, 1)
+        row.close_button = self._close_button(widget)
+        layout.addWidget(row.close_button)
+        row.title_label.setVisible(self._tabs_expanded)
+        row.close_button.setVisible(self._tabs_expanded)
+        self.vertical_tabs.setItemWidget(item, row)
+        self._update_vertical_title(idx)
+        self.tabbar.setCurrentIndex(idx)
         self.switch_tab(idx)
-        self._rebind_tab_shortcuts()
-
-    def switch_tab(self, idx):
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        self.pages.setCurrentWidget(tab["widget"])
-
-        for i, t in enumerate(self.tabs):
-            self.tabbar.tab_buttons[i].setChecked(i == idx)
-
-        self._refresh_tab_title(tab)
-        self._rebind_tab_shortcuts()
-
-        if not tab["is_home"]:
-            tab["widget"].viewer.viewport().setFocus()
-
-    def close_tab(self, idx):
-        if len(self.tabs) <= 1:
-            return  # never close the last tab
-
-        tab = self.tabs[idx]
-        if tab["dirty"]:
-            reply = QMessageBox.question(
-                self, "Unsaved Changes",
-                "This tab has unsaved changes. Close anyway?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if reply != QMessageBox.StandardButton.Yes:
-                return
-
-        widget = tab["widget"]
-        self.pages.removeWidget(widget)
-        widget.deleteLater()
-
-        btn = self.tabbar.tab_buttons[idx]
-        self.tabbar.layout().removeWidget(btn)
-        btn.deleteLater()
-        self.tabbar.tab_buttons.pop(idx)
-        self.tabs.pop(idx)
-
-        for i, t in enumerate(self.tabs):
-            self.tabbar.tab_buttons[i].idx = i
-
-        new_idx = min(idx, len(self.tabs) - 1)
-        self.switch_tab(new_idx)
-        self._rebind_tab_shortcuts()
 
     def new_tab(self):
-        self.add_tab(is_home=True)
+        home = HomePage()
+        home.openRequested.connect(self.open_pdf_in_current_tab)
+        home.pdfSelected.connect(self.open_pdf_in_current_tab)
+        home.toolRequested.connect(self.open_tool)
+        self._insert(home, "Home")
 
-    def _rebind_tab_shortcuts(self):
-        for act in self._tab_actions:
-            try:
-                act.triggered.disconnect()
-            except TypeError:
-                pass
-            self.removeAction(act)
-        self._tab_actions = []
+    def open_tool(self, tool):
+        page = ToolPage(tool)
+        page.openResult.connect(self.open_document)
+        page.pdfsCreated.connect(self._remember_files)
+        self._insert(page, TOOLS[tool][0])
 
-        for i in range(len(self.tabs)):
-            act = QAction(f"Tab {i+1}", self)
-            act.setShortcut(QKeySequence(f"Alt+{i+1}"))
-            act.triggered.connect(lambda _, i=i: self.switch_tab(i))
-            self.addAction(act)
-            self._tab_actions.append(act)
-
-    def _refresh_tab_title(self, widget):
-        for i, tab in enumerate(self.tabs):
-            if tab["widget"] is widget:
-                title = tab["title"] if tab["title"] else "Home"
-                if tab["dirty"]:
-                    title += " \u2022"
-                self.tabbar.tab_buttons[i].setText(title)
-                self.setWindowTitle(f"rt-PDF - {title}")
-                break
-
-    def _on_tab_dirty(self, widget, dirty):
-        for tab in self.tabs:
-            if tab["widget"] is widget:
-                tab["dirty"] = dirty
-                self._refresh_tab_title(widget)
-                break
-
-    def _toggle_active_sidebar(self):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
+    def switch_tab(self, index):
+        if index < 0 or index >= self.pages.count():
             return
-        tab = self.tabs[idx]
-        if not tab["is_home"]:
-            btn = tab["widget"].btn_sidebar
-            btn.toggle()
+        self.pages.setCurrentIndex(index)
+        if self.vertical_tabs.item(index):
+            self.vertical_tabs.setCurrentRow(index)
+        widget = self.pages.currentWidget()
+        self.setWindowTitle(f"{self.tabbar.tabText(index)} · rt-PDF")
+        if isinstance(widget, ViewerPage):
+            widget.viewer.viewport().setFocus()
+        elif isinstance(widget, HomePage):
+            widget.refresh_recent_files()
 
-    def _convert_home_to_viewer(self, idx, path):
-        old_tab = self.tabs[idx]
-        old_widget = old_tab["widget"]
-        self.pages.removeWidget(old_widget)
-        old_widget.deleteLater()
-
-        widget = ViewerPage(self)
-        widget.openRequested.connect(lambda: self.open_pdf_in_current_tab())
-        widget.saveRequested.connect(lambda: self.save_pdf_current_tab())
-        widget.saveAsRequested.connect(lambda: self.save_as_pdf_current_tab())
-        widget.homeRequested.connect(lambda: self.show_home_in_current_tab(widget))
-        widget.dirtyChanged.connect(lambda dirty: self._on_tab_dirty(widget, dirty))
-        widget.titleChanged.connect(lambda: self._refresh_tab_title(widget))
-
-        viewer = widget.viewer
-        if not viewer.load(path):
-            QMessageBox.warning(self, "Error", "Can't open PDF.")
-            self.add_tab(is_home=True)
-            self.switch_tab(idx)
+    def close_tab(self, index):
+        if index < 0:
             return
+        widget = self.pages.widget(index)
+        if isinstance(widget, ViewerPage):
+            widget.viewer.inline_editor.commit()
+            if widget.property("dirty"):
+                reply = QMessageBox.question(self, "Unsaved changes", "Close this PDF and discard your edits?",
+                                             QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                                             QMessageBox.StandardButton.Cancel)
+                if reply != QMessageBox.StandardButton.Discard:
+                    return
+        self.vertical_tabs.blockSignals(True)
+        self.vertical_tabs.takeItem(index)
+        self.pages.removeWidget(widget)
+        self.tabbar.removeTab(index)
+        self.vertical_tabs.blockSignals(False)
+        widget.deleteLater()
+        if self.tabbar.count() == 0:
+            self.new_tab()
+        else:
+            self.switch_tab(self.tabbar.currentIndex())
 
-        widget.sidebar.load_document(viewer.doc)
-        self.tabs[idx] = {
-            "id": idx, "title": os.path.basename(path), "path": path,
-            "widget": widget, "is_home": False, "dirty": False,
-        }
-        self.pages.insertWidget(idx, widget)
-        self.tabbar.tab_buttons[idx].setText(os.path.basename(path))
-        self.switch_tab(idx)
-
-    def _load_pdf_in_tab(self, tab, path):
-        viewer = tab["widget"].viewer
-        if not viewer.load(path):
-            QMessageBox.warning(self, "Error", "Can't open PDF.")
-            return
-        tab["path"] = path
-        tab["title"] = os.path.basename(path)
-        tab["dirty"] = False
-        tab["widget"].sidebar.load_document(viewer.doc)
-        self._refresh_tab_title(tab["widget"])
-
-    # ---------- File Operations (per current tab) ----------
+    def _remember_files(self, paths):
+        settings = QSettings("rt-PDF", "rt-PDF")
+        previous = settings.value("recentFiles", [], type=list)
+        settings.setValue("recentFiles", list(dict.fromkeys([*paths, *previous]))[:15])
+        if isinstance(self.pages.currentWidget(), HomePage):
+            self.pages.currentWidget().refresh_recent_files()
 
     def open_pdf_in_current_tab(self, path=None):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-
-        if path is None:
-            path, _ = QFileDialog.getOpenFileName(
-                self, "Open PDF", "", "PDF Files (*.pdf)"
-            )
         if not path:
-            return
+            path, _ = QFileDialog.getOpenFileName(self, "Open PDF", "", "PDF files (*.pdf)")
+        if path:
+            self.open_document(path)
 
-        if tab["is_home"]:
-            self._convert_home_to_viewer(idx, path)
+    def open_document(self, path):
+        old = self.pages.currentWidget()
+        page = ViewerPage()
+        path = os.path.abspath(path)
+        if not page.viewer.load(path):
+            page.deleteLater()
+            QMessageBox.warning(self, "Open PDF", "Could not open this document.")
+            return
+        page.sidebar.load_document(page.viewer.doc)
+        page.openRequested.connect(self.open_pdf_in_current_tab)
+        page.saveRequested.connect(lambda: self.save_document(page))
+        page.saveAsRequested.connect(lambda: self.save_document(page, save_as=True))
+        page.dirtyChanged.connect(lambda dirty: self._document_title(page, dirty))
+        idx = self.pages.indexOf(old) if isinstance(old, HomePage) else None
+        self._insert(page, os.path.basename(path), idx)
+        if isinstance(old, HomePage):
+            self.close_tab(self.pages.indexOf(old))
+        self._document_title(page, False)
+        self._remember_files([path])
+
+    def _document_title(self, page, dirty):
+        idx = self.pages.indexOf(page)
+        if idx < 0:
+            return
+        page.setProperty("dirty", dirty)
+        name = os.path.basename(page.viewer.current_pdf_path)
+        title = f"{name} •" if dirty else name
+        page.doc_title.setText(name)
+        self.tabbar.setTabText(idx, title)
+        self.tabbar.setTabToolTip(idx, page.viewer.current_pdf_path)
+        self._update_vertical_title(idx)
+        if idx == self.tabbar.currentIndex():
+            self.setWindowTitle(f"{title} · rt-PDF")
+
+    def save_document(self, page, save_as=False):
+        path = page.viewer.current_pdf_path
+        if save_as:
+            path, _ = QFileDialog.getSaveFileName(self, "Save PDF as", path, "PDF files (*.pdf)")
+            if not path:
+                return
+            if not path.lower().endswith(".pdf"):
+                path += ".pdf"
+        page.viewer.inline_editor.commit()
+        if page.viewer.save_document(path):
+            self._document_title(page, False)
+            self._remember_files([path])
+            self.statusBar().showMessage("Saved " + os.path.basename(path), 2500)
         else:
-            self._load_pdf_in_tab(tab, path)
-
-    def save_pdf_current_tab(self):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        if tab["is_home"] or not tab["path"]:
-            return
-        viewer = tab["widget"].viewer
-        viewer.inline_editor.commit()
-        if viewer.save_document(tab["path"]):
-            tab["dirty"] = False
-            self._refresh_tab_title(tab["widget"])
-            QMessageBox.information(self, "Saved", "PDF text edits & annotations saved!")
-        else:
-            QMessageBox.warning(self, "Error", "Failed to save PDF.")
-
-    def save_as_pdf_current_tab(self):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        if tab["is_home"]:
-            return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save PDF As", tab["path"] or "", "PDF Files (*.pdf)"
-        )
-        if not path:
-            return
-        if not path.lower().endswith(".pdf"):
-            path += ".pdf"
-        viewer = tab["widget"].viewer
-        if viewer.save_document(path):
-            tab["path"] = path
-            tab["title"] = os.path.basename(path)
-            tab["dirty"] = False
-            self.tabbar.tab_buttons[idx].setText(tab["title"])
-            self._refresh_tab_title(tab["widget"])
-            QMessageBox.information(
-                self, "Saved",
-                f"Saved successfully to:\n{os.path.basename(path)}",
-            )
-        else:
-            QMessageBox.warning(self, "Error", "Failed to save PDF.")
-
-    def show_home_in_current_tab(self, widget):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        if not tab["is_home"]:
-            old_widget = tab["widget"]
-            self.pages.removeWidget(old_widget)
-            old_widget.deleteLater()
-
-            home = HomePage(self)
-            home.openRequested.connect(lambda: self.open_pdf_in_current_tab())
-            home.pdfSelected.connect(lambda p: self.open_pdf_in_current_tab(p))
-            self.tabs[idx] = {
-                "id": idx, "title": "Home", "path": None,
-                "widget": home, "is_home": True, "dirty": False,
-            }
-            self.pages.insertWidget(idx, home)
-            self.tabbar.tab_buttons[idx].setText("Home")
-            self.switch_tab(idx)
-
-    def _on_tool_selected(self, tool: ToolType):
-        # No-op at window level; ViewerPage handles its own tool rail
-        pass
-
-    def _on_preset_selected(self, tool: ToolType, color: QColor, width: float, opacity: float):
-        # No-op at window level; ViewerPage handles its own presets
-        pass
-
-    def zoomin(self):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        if not tab["is_home"]:
-            tab["widget"].viewer.zoomin(1.1)
-
-    def zoomout(self):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        if not tab["is_home"]:
-            tab["widget"].viewer.zoomout(1.1)
-
-    def fit_to_width(self):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        if not tab["is_home"]:
-            tab["widget"].viewer.fit_width()
-
-    def undo_active(self):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        if not tab["is_home"]:
-            tab["widget"].viewer.undo()
-
-    def redo_active(self):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            return
-        tab = self.tabs[idx]
-        if not tab["is_home"]:
-            tab["widget"].viewer.redo()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
+            QMessageBox.warning(self, "Save PDF", "Could not save this document.")
 
     def keyPressEvent(self, event):
-        idx = self.pages.currentIndex()
-        if idx < 0 or idx >= len(self.tabs):
-            super().keyPressEvent(event)
-            return
-        tab = self.tabs[idx]
-        if tab["is_home"]:
-            super().keyPressEvent(event)
-            return
-        viewer = tab["widget"].viewer
-        if (
-            not isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox))
-            and not viewer.inline_editor.isVisible()
-        ):
-            k = event.key()
-            mapping = {
-                Qt.Key.Key_Escape: ToolType.HAND,
-                Qt.Key.Key_T: ToolType.TEXT_EDIT,
-                Qt.Key.Key_P: ToolType.PEN,
-                Qt.Key.Key_H: ToolType.HIGHLIGHTER,
-                Qt.Key.Key_E: ToolType.ERASER,
-                Qt.Key.Key_R: ToolType.RECTANGLE,
-            }
-            if k in mapping:
-                t = mapping[k]
-                tab["widget"].tool_rail.set_tool_checked(t)
-                tab["widget"]._on_tool_selected(t)
+        page = self.pages.currentWidget()
+        if (isinstance(page, ViewerPage) and not page.viewer.inline_editor.isVisible()
+                and not isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox))
+                and event.modifiers() == Qt.KeyboardModifier.NoModifier):
+            mapping = {Qt.Key.Key_Escape: ToolType.HAND, Qt.Key.Key_T: ToolType.TEXT_EDIT,
+                       Qt.Key.Key_P: ToolType.PEN, Qt.Key.Key_H: ToolType.HIGHLIGHTER,
+                       Qt.Key.Key_E: ToolType.ERASER, Qt.Key.Key_R: ToolType.RECTANGLE}
+            if event.key() in mapping:
+                page._on_tool_selected(mapping[event.key()])
                 event.accept()
                 return
-            if k == Qt.Key.Key_A:
-                tab["widget"]._toggle_popover()
+            if event.key() == Qt.Key.Key_A:
+                page._toggle_popover()
                 event.accept()
                 return
         super().keyPressEvent(event)

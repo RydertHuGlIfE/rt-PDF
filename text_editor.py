@@ -2,6 +2,7 @@
 text_editor.py - Sejda-style In-PDF Text Editing Engine & Inline Overlay
 """
 import os
+import hashlib
 import re
 import subprocess
 from dataclasses import dataclass
@@ -33,7 +34,9 @@ def _clean_font_family(pdf_font_name: str) -> str:
         flags=re.IGNORECASE,
     )
     # Split CamelCase: TimesNewRoman -> Times New Roman
-    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", name).strip()
+    if " " not in name:
+        name = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
+    name = name.strip()
     aliases = {
         "Times New Roman": "Times New Roman",
         "Times": "Liberation Serif",
@@ -82,10 +85,7 @@ def resolve_linux_font(pdf_font_name: str, flags: int) -> Tuple[Optional[str], s
 
     fallback_family = "monospace" if is_mono else ("serif" if is_serif else "sans-serif")
     pattern = clean if clean and len(clean) > 2 else fallback_family
-    if is_bold:
-        pattern += ":bold"
-    if is_italic:
-        pattern += ":italic"
+    pattern += f":weight={'bold' if is_bold else 'regular'}:slant={'italic' if is_italic else 'roman'}"
 
     ttf_path: Optional[str] = None
     qt_family: str = clean or fallback_family
@@ -134,6 +134,43 @@ def _int_to_qcolor(rgb_int: int) -> QColor:
     return QColor((rgb_int >> 16) & 255, (rgb_int >> 8) & 255, rgb_int & 255)
 
 
+class EmbeddedFace:
+    def __init__(self, data):
+        self.data = data
+        self.key = hashlib.sha256(data).hexdigest()
+        self.font = pymupdf.Font(fontbuffer=data)
+
+    def covers(self, text):
+        return all(self.font.has_glyph(ord(char)) for char in set(text))
+
+
+_EMBEDDED_FAMILIES = {}
+
+
+def _pdf_font_key(name):
+    name = re.sub(r"^[A-Z]{6}\+", "", name).casefold()
+    name = re.sub(r"[ _-](book|regular)$", "", name)
+    return re.sub(r"[ _-]", "", name)
+
+
+def build_edit_font(op, pixel_size, text=None):
+    text = op.new_text if text is None else text
+    face = op.matching_face(text)
+    if face:
+        if face.key not in _EMBEDDED_FAMILIES:
+            fid = QFontDatabase.addApplicationFontFromData(face.data)
+            families = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
+            _EMBEDDED_FAMILIES[face.key] = families[0] if families else None
+        family = _EMBEDDED_FAMILIES[face.key]
+        if family:
+            font = QFont(family)
+            font.setPixelSize(max(6, pixel_size))
+            font.setBold(bool(op.flags & 16))
+            font.setItalic(bool(op.flags & 2))
+            return font
+    return build_qt_font(op.fallback_font_name(), op.flags, pixel_size)
+
+
 @dataclass
 class TextSpanInfo:
     span_id: str
@@ -145,6 +182,7 @@ class TextSpanInfo:
     font_size: float
     flags: int
     color: QColor
+    embedded_face: Optional[EmbeddedFace] = None
 
 
 @dataclass
@@ -162,6 +200,19 @@ class TextEditOp:
     color: QColor
     bg_color: Optional[QColor] = None
     is_new: bool = False
+    embedded_face: Optional[EmbeddedFace] = None
+    original_flags: int = 0
+
+    def fallback_font_name(self):
+        if self.embedded_face:
+            return re.sub(r"[ _-](Book|Regular)$", "", self.embedded_face.font.name)
+        return self.font_name
+
+    def matching_face(self, text):
+        if (self.embedded_face and not ((self.flags ^ self.original_flags) & 18)
+                and self.embedded_face.covers(text)):
+            return self.embedded_face
+        return None
 
 
 class TextEditManager:
@@ -180,10 +231,14 @@ class TextEditManager:
         self._new_counter = 0
         try:
             doc = pymupdf.open(path)
+            face_cache = {}
             for p_idx in range(len(doc)):
                 page = doc[p_idx]
                 spans: List[TextSpanInfo] = []
-                d = page.get_text("dict")
+                font_refs = {}
+                for xref, _, _, name, *_ in page.get_fonts():
+                    font_refs.setdefault(_pdf_font_key(name), set()).add(xref)
+                d = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
                 for b_i, block in enumerate(d.get("blocks", [])):
                     if block.get("type") != 0:
                         continue
@@ -194,13 +249,17 @@ class TextEditManager:
                                 continue
                             x0, y0, x1, y1 = sp["bbox"]
                             ox, oy = sp["origin"]
+                            name = sp.get("font", "Helvetica")
+                            refs = font_refs.get(_pdf_font_key(name), ())
+                            face = self._embedded_face(doc, next(iter(refs)), face_cache) if len(refs) == 1 else None
                             spans.append(TextSpanInfo(
                                 span_id=f"{p_idx}:{b_i}:{l_i}:{s_i}",
                                 page_index=p_idx,
                                 bbox=QRectF(x0, y0, max(2.0, x1 - x0), max(4.0, y1 - y0)),
                                 origin=QPointF(ox, oy),
                                 text=txt,
-                                font_name=sp.get("font", "Helvetica"),
+                                font_name=name,
+                                embedded_face=face,
                                 font_size=float(sp.get("size", 12.0)),
                                 flags=int(sp.get("flags", 0)),
                                 color=_int_to_qcolor(int(sp.get("color", 0))),
@@ -209,6 +268,18 @@ class TextEditManager:
             doc.close()
         except Exception as e:
             print(f"Error indexing PDF text: {e}")
+
+    @staticmethod
+    def _embedded_face(doc, xref, cache):
+        if xref not in cache:
+            cache[xref] = None
+            try:
+                _, kind, _, data = doc.extract_font(xref)
+                if data and kind in {"ttf", "otf", "cff"}:
+                    cache[xref] = EmbeddedFace(data)
+            except (ValueError, RuntimeError):
+                pass
+        return cache[xref]
 
     def next_new_id(self, page_index: int) -> str:
         self._new_counter += 1
@@ -300,18 +371,29 @@ class TextEditManager:
                 )
 
             installed_fonts: Dict[str, str] = {}
+            used_names = {entry[4] for entry in page.get_fonts()}
+            font_names = (f"rtF{i}" for i in range(len(used_names) + len(page_edits)))
             for op in page_edits.values():
                 if not op.new_text:
                     continue
-                ttf_path, base14, _ = resolve_linux_font(op.font_name, op.flags)
-                if ttf_path:
-                    if ttf_path not in installed_fonts:
-                        sym = f"rtF{len(installed_fonts)}"
-                        page.insert_font(fontname=sym, fontfile=ttf_path)
-                        installed_fonts[ttf_path] = sym
-                    font_ref = installed_fonts[ttf_path]
+                face = op.matching_face(op.new_text)
+                standard = op.font_name.casefold()
+                if face:
+                    if face.key not in installed_fonts:
+                        sym = next(name for name in font_names if name not in used_names)
+                        page.insert_font(fontname=sym, fontbuffer=face.data)
+                        installed_fonts[face.key] = sym
+                    font_ref = installed_fonts[face.key]
+                elif not op.is_new and not ((op.original_flags ^ op.flags) & 18) and standard in pymupdf.Base14_fontdict:
+                    font_ref = standard
                 else:
-                    font_ref = base14
+                    ttf_path, font_ref, _ = resolve_linux_font(op.fallback_font_name(), op.flags)
+                    if ttf_path:
+                        if ttf_path not in installed_fonts:
+                            sym = next(name for name in font_names if name not in used_names)
+                            page.insert_font(fontname=sym, fontfile=ttf_path)
+                            installed_fonts[ttf_path] = sym
+                        font_ref = installed_fonts[ttf_path]
 
                 c = (op.color.redF(), op.color.greenF(), op.color.blueF())
                 page.insert_text(
@@ -484,7 +566,7 @@ class InlineTextEditor(QWidget):
         if not self.op:
             return
         px_size = max(9, round(self.op.font_size * self._scale))
-        f = build_qt_font(self.op.font_name, self.op.flags, px_size)
+        f = build_edit_font(self.op, px_size, self.edit.text())
         f.setBold(self.btn_bold.isChecked())
         f.setItalic(self.btn_italic.isChecked())
         self.edit.setFont(f)
@@ -504,6 +586,8 @@ class InlineTextEditor(QWidget):
         """)
 
     def _auto_grow(self, text: str):
+        if self.op and self.op.embedded_face:
+            self._apply_editor_font()
         fm = QFontMetrics(self.edit.font())
         needed = max(140, fm.horizontalAdvance(text) + 32)
         self.edit.setFixedWidth(needed)

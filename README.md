@@ -9,7 +9,8 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 ## Key Features
 
 ### 1. Smooth Viewing & Navigation
-- **60 FPS Smooth Scrolling:** Exponentially damped scrolling for both mouse wheel and high-precision touchpads (toggleable from the top bar).
+- **Grab to scroll:** Drag with the left mouse button in Pan mode, or hold the middle mouse button while using a markup tool.
+- **60 FPS Smooth Scrolling:** Exponentially damped scrolling for both mouse wheel and high-precision touchpads (toggleable in the viewer’s Tools menu).
 - **Precision Zoom:** `Ctrl + Scroll`, pinch-to-zoom native gestures, toolbar HUD zoom (`25%` – `500%`), and instant **Fit to Width** (`Ctrl+0`).
 - **Floating Bottom HUD:** Compact floating pill over the bottom-center of the canvas for page jumping, previous/next page stepping, and zoom control.
 - **Page Thumbnail Sidebar:** Collapsible (`F4`) live-rendered thumbnail strip synchronized with the active scroll position.
@@ -24,6 +25,7 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 - **Non-Destructive Preview & Clean Commit:** All text edits preview live in memory with full Undo/Redo support and are permanently applied on **Save** (`Ctrl+S`) using transparent redaction (preserving underlying images and vector graphics).
 
 ### 3. Drawboard-Style Annotation Workspace
+- **Tools → Radial toolbar** switches between the right rail and a floating wheel. Click a selected drawing tool again, use the settings button, or press `A` to open its controls beside the active palette. Drag the wheel by its center or rim. New documents remember the last layout.
 - **Right-Docked Tool Rail:** Slim `54px` vertical rail featuring crisp HiDPI vector icons for:
   - **Pan / Scroll** (`Esc`)
   - **Edit PDF Text** (`T`)
@@ -39,15 +41,19 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 
 ### 4. Home Dashboard & Built-In PDF Toolkit
 - **Recent Files Dashboard:** Searchable recent PDF list displaying page count, file size, folder path, quick open, and individual/bulk removal.
-- **8 Offline PDF Tools:**
+Tool forms, file pickers, and results each stay inside their tool tab. You can switch documents or close tabs during processing.
+
+**10 offline PDF tools**
   1. **Merge PDFs** — Combine multiple PDFs into a single document.
   2. **Split PDF** — Visual split preview bar supporting split at a specific page, multiple cut points, divide evenly, custom page ranges (e.g. `1-10, 11-29`), or burst every page into individual PDFs.
-  3. **Compress PDF** — Optimize PDF streams and downsample images (`Balanced 120 DPI`, `Strong 85 DPI`, or `Lossless`) with before/after size reporting.
+  3. **Compress PDF** — Choose Lossless, Balanced, Strong, or a target size. Lossless packs objects, removes duplicates, and compresses streams and embedded fonts. Balanced and Strong also recompress photos, including smaller images embedded in slides, and reduce oversized scans. Target mode tries progressively smaller scans and reports the actual size. All modes keep the smallest candidate, including the original.
   4. **Extract / Delete Pages** — Extract selected page ranges into a new PDF or strip unwanted pages.
   5. **Rotate Pages** — Rotate all or specific page ranges by `90° CW`, `180°`, or `90° CCW`.
   6. **PDF to Images** — Export all or selected pages to **PNG** or **JPEG** at `96`, `150`, or `300 DPI`.
   7. **Images to PDF** — Convert `PNG`, `JPG`, `JPEG`, `BMP`, and `WebP` images into a PDF.
   8. **Protect / Unlock PDF** — Encrypt PDFs with **AES-256** password protection or remove an existing password.
+  9. **Lecture handout** — Arrange two or four source pages per printable A4 sheet.
+  10. **Export study text** — Save selectable text from a page range to a UTF-8 file with page labels. Image-only scans require OCR first.
 
 ---
 
@@ -62,6 +68,8 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 | `E` | Eraser tool |
 | `R` | Rectangle tool |
 | `A` | Toggle Stroke / Color Properties Popover |
+| `Ctrl + T` / `Ctrl + W` | Open or close a workspace tab |
+| `Alt + 1…9` | Switch to a tab |
 | `F4` | Toggle Page Thumbnail Sidebar |
 | `Ctrl + S` | Save edits & annotations to PDF |
 | `Ctrl + Shift + S` | Save As |
@@ -88,3 +96,5 @@ python -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt
+python main.py
+```

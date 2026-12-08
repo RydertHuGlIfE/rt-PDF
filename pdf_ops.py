@@ -1,8 +1,8 @@
 import os
-import tempfile
-import pymupdf
 from PIL import Image
-from pypdf import PdfWriter, PdfReader
+from pypdf import PdfWriter, PdfReader, Transformation
+
+from pdf_compression import compress_pdf, compress_pdf_to_target
 
 
 def merge_pdf(pdf_list, output_path):
@@ -12,8 +12,7 @@ def merge_pdf(pdf_list, output_path):
 
     writer = PdfWriter()
     for pdf in pdf_list:
-        if os.path.exists(pdf):
-            writer.append(pdf)
+        writer.append(pdf)
 
     with open(output_path, "wb") as output_file:
         writer.write(output_file)
@@ -189,140 +188,13 @@ def convert_imagestopdf(image_input, output_pdf_path):
     remaining_images = []
     if len(image_paths) > 1:
         for path in image_paths[1:]:
-            if os.path.exists(path):
-                remaining_images.append(Image.open(path).convert("RGB"))
+            remaining_images.append(Image.open(path).convert("RGB"))
         first_image.save(
             output_pdf_path, "PDF", save_all=True, append_images=remaining_images
         )
     else:
         first_image.save(output_pdf_path, "PDF")
     return output_pdf_path
-
-
-def compress_pdf(input_path: str, output_path: str, level: str = "medium"):
-    """
-    Compresses a PDF using PyMuPDF stream compression & optional image downsampling.
-    level: 'lossless' | 'medium' | 'strong'
-    Returns (output_path, orig_size, new_size).
-    """
-    orig_size = os.path.getsize(input_path)
-    doc = pymupdf.open(input_path)
-
-    if level in ("medium", "strong") and hasattr(doc, "rewrite_images"):
-        dpi_thresh = 150 if level == "medium" else 110
-        dpi_target = 120 if level == "medium" else 85
-        quality = 75 if level == "medium" else 55
-        try:
-            doc.rewrite_images(
-                dpi_threshold=dpi_thresh,
-                dpi_target=dpi_target,
-                quality=quality,
-            )
-        except Exception:
-            pass
-
-    doc.save(
-        output_path,
-        garbage=4,
-        deflate=True,
-        clean=True,
-    )
-    doc.close()
-    new_size = os.path.getsize(output_path)
-    return output_path, orig_size, new_size
-
-
-def compress_pdf_to_target(
-    input_path: str,
-    output_path: str,
-    target_size_mb: float,
-    max_attempts: int = 8,
-):
-    """
-    Compresses a PDF to try to reach at most target_size_mb megabytes.
-    Uses an iterative ladder of increasingly aggressive presets.
-    Returns (output_path, orig_size, new_size, achieved: bool).
-    """
-    target_bytes = target_size_mb * 1024 * 1024
-    orig_size = os.path.getsize(input_path)
-
-    # Already small enough: just run a light lossless pass.
-    if orig_size <= target_bytes:
-        doc = pymupdf.open(input_path)
-        doc.save(output_path, garbage=4, deflate=True, clean=True)
-        doc.close()
-        new_size = os.path.getsize(output_path)
-        return output_path, orig_size, new_size, True
-
-    # Ladder of (dpi_threshold, dpi_target, quality) — mild to aggressive.
-    recipes = [
-        (150, 120, 75),   # medium-like
-        (110, 85, 55),    # strong-like
-        (100, 72, 65),
-        (90, 60, 55),
-        (80, 48, 45),
-        (70, 36, 35),
-        (60, 30, 25),
-        (50, 24, 20),
-    ][:max_attempts]
-
-    tmp_fd, tmp_path = tempfile.mkstemp(suffix=".pdf", dir=os.path.dirname(output_path) or ".")
-    os.close(tmp_fd)
-
-    achieved = False
-    new_size = orig_size
-
-    try:
-        for dpi_thresh, dpi_targ, quality in recipes:
-            doc = pymupdf.open(input_path)
-            try:
-                if hasattr(doc, "rewrite_images"):
-                    try:
-                        doc.rewrite_images(
-                            dpi_threshold=dpi_thresh,
-                            dpi_target=dpi_targ,
-                            quality=quality,
-                        )
-                    except Exception:
-                        pass
-                doc.save(tmp_path, garbage=4, deflate=True, clean=True)
-            finally:
-                doc.close()
-
-            cur_size = os.path.getsize(tmp_path)
-            new_size = cur_size
-
-            if cur_size <= target_bytes:
-                os.replace(tmp_path, output_path)
-                achieved = True
-                break
-    finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except Exception:
-                pass
-
-    if not achieved:
-        # Apply strongest recipe to the real output path.
-        dpi_thresh, dpi_targ, quality = recipes[-1]
-        doc = pymupdf.open(input_path)
-        try:
-            if hasattr(doc, "rewrite_images"):
-                try:
-                    doc.rewrite_images(
-                        dpi_threshold=dpi_thresh,
-                        dpi_target=dpi_targ,
-                        quality=quality,
-                    )
-                except Exception:
-                    pass
-            doc.save(output_path, garbage=4, deflate=True, clean=True)
-        finally:
-            doc.close()
-        new_size = os.path.getsize(output_path)
-
-    return output_path, orig_size, new_size, achieved
 
 
 def rotate_pdf(input_path: str, output_path: str, angle: int = 90, range_str: str = ""):
@@ -376,6 +248,7 @@ def pdf_to_images(input_path: str, output_dir: str, fmt: str = "png", dpi: int =
     """Exports PDF pages as PNG or JPEG images."""
     os.makedirs(output_dir, exist_ok=True)
     base = os.path.splitext(os.path.basename(input_path))[0]
+    import pymupdf
     doc = pymupdf.open(input_path)
     total = len(doc)
     indices = (
@@ -421,3 +294,44 @@ def unlock_pdf(input_path: str, output_path: str, password: str):
     with open(output_path, "wb") as f:
         writer.write(f)
     return output_path
+
+def export_text(input_path, output_path, range_str=""):
+    reader = PdfReader(input_path)
+    indices = (expand_ranges_to_indices(range_str, len(reader.pages))
+               if range_str.strip() else range(len(reader.pages)))
+    found_text = False
+    with open(output_path, "w", encoding="utf-8") as out:
+        for i in indices:
+            text = reader.pages[i].extract_text() or ""
+            found_text |= bool(text.strip())
+            out.write(f"Page {i + 1}\n{text.strip()}\n\n")
+    if not found_text:
+        raise ValueError("These pages have no selectable text. Scanned pages need OCR first.")
+
+
+def make_handout(input_path, output_path, per_sheet=2):
+    """Lay slides into a printable A4 grid, preserving their vector content."""
+    if per_sheet not in (2, 4):
+        raise ValueError("Choose two or four pages per sheet.")
+    reader = PdfReader(input_path)
+    width, height = (595, 842) if per_sheet == 2 else (842, 595)
+    cols = per_sheet // 2
+    gutter = 12
+    cell_w = (width - (cols + 1) * gutter) / cols
+    cell_h = (height - 3 * gutter) / 2
+    writer = PdfWriter()
+    for i, page in enumerate(reader.pages):
+        slot = i % per_sheet
+        if not slot:
+            sheet = writer.add_blank_page(width, height)
+        turn = Transformation().rotate(-page.rotation)
+        box = page.cropbox
+        corners = [turn.apply_on(point) for point in (box.lower_left, box.upper_left, box.lower_right, box.upper_right)]
+        xs, ys = zip(*corners)
+        w, h = max(xs) - min(xs), max(ys) - min(ys)
+        scale = min(cell_w / w, cell_h / h)
+        x = gutter + (slot % cols) * (cell_w + gutter) + (cell_w - w * scale) / 2
+        y = height - gutter - (slot // cols) * (cell_h + gutter) - (cell_h + h * scale) / 2
+        transform = turn.translate(-min(xs), -min(ys)).scale(scale).translate(x, y)
+        sheet.merge_transformed_page(page, transform)
+    writer.write(output_path)
