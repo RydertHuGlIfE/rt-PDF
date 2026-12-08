@@ -1,8 +1,9 @@
 """
 text_editor.py - Sejda-style In-PDF Text Editing Engine & Inline Overlay
 """
-import os
+import glob
 import hashlib
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -10,33 +11,56 @@ from typing import Dict, List, Optional, Tuple
 
 import pymupdf
 from PySide6.QtCore import Qt, QPointF, QRectF, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion
 from PySide6.QtWidgets import (
-    QColorDialog, QFrame, QHBoxLayout, QLineEdit, QPushButton,
-    QSpinBox, QWidget
+    QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QSlider, QSpinBox, QWidget
 )
 
 pymupdf.TOOLS.set_small_glyph_heights(True)
 
 # Cache: key -> (ttf_path_or_None, base14_code, qt_family_name)
 _FONT_CACHE: Dict[str, Tuple[Optional[str], str, str]] = {}
-_QT_LOADED_PATHS: Dict[str, str] = {}
+_LOCAL_FONTS_LOADED = False
+_LOCAL_FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+
+
+def _load_local_fonts():
+    """Loads all .ttf/.otf fonts from <project>/fonts/ if that folder exists."""
+    global _LOCAL_FONTS_LOADED
+    if _LOCAL_FONTS_LOADED:
+        return
+    _LOCAL_FONTS_LOADED = True
+    if not os.path.isdir(_LOCAL_FONT_DIR):
+        return
+    for ext in ("*.ttf", "*.otf", "*.TTF", "*.OTF"):
+        for path in sorted(glob.glob(os.path.join(_LOCAL_FONT_DIR, ext))):
+            QFontDatabase.addApplicationFont(path)
 
 
 def _clean_font_family(pdf_font_name: str) -> str:
-    """Strips PDF subset prefix and style/encoding suffixes, inserting spaces in CamelCase."""
+    """Strips PDF subset prefix and style suffixes without corrupting 'TimesNewRoman'."""
     name = pdf_font_name.split("+", 1)[-1]
     name = name.split(",")[0].strip()
+
     name = re.sub(
-        r"[-_ ]?(Bold|Italic|Oblique|Regular|Roman|Medium|SemiBold|Demi|Light|Heavy|Black|MT|PS|Std|Pro|Condensed)+",
+        r"(?:PS)?[-_]?(?:Bold|Italic|Oblique|Regular|Medium|SemiBold|DemiBold|Demi|ExtraBold|Light|Heavy|Condensed)*(?:MT|PS|Std|Pro)?$",
+        lambda m: re.sub(r"(PS|MT|Std|Pro)$", "", m.group(0)),
+        name,
+    )
+    name = re.sub(r"[-_ ](Roman|Book|Black)\b", "", name, flags=re.IGNORECASE)
+    name = re.sub(
+        r"[-_ ]?(Bold|Italic|Oblique|Regular|Medium|SemiBold|DemiBold|Demi|ExtraBold|Light|Heavy|Condensed)+",
         "",
         name,
         flags=re.IGNORECASE,
     )
-    # Split CamelCase: TimesNewRoman -> Times New Roman
+    name = re.sub(r"(PS|MT)$", "", name).strip(" -_")
+
     if " " not in name:
         name = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
     name = name.strip()
+
     aliases = {
         "Times New Roman": "Times New Roman",
         "Times": "Liberation Serif",
@@ -44,6 +68,8 @@ def _clean_font_family(pdf_font_name: str) -> str:
         "Arial": "Liberation Sans",
         "Courier": "Liberation Mono",
         "Courier New": "Liberation Mono",
+        "Calibri": "Carlito",
+        "Cambria": "Caladea",
         "Nimbus Sans": "Nimbus Sans",
         "Nimbus Roman": "Nimbus Roman",
         "Nimbus Mono": "Nimbus Mono PS",
@@ -51,82 +77,130 @@ def _clean_font_family(pdf_font_name: str) -> str:
     return aliases.get(name, name)
 
 
+def _is_variable_font_file(path: str) -> bool:
+    base = os.path.basename(path).lower()
+    return "[" in base or "variable" in base or "-vf." in base
+
+
+def _find_local_font_file(clean_family: str, is_bold: bool, is_italic: bool) -> Optional[str]:
+    if not os.path.isdir(_LOCAL_FONT_DIR):
+        return None
+    target = re.sub(r"[^a-z0-9]", "", clean_family.lower())
+    best: Optional[Tuple[int, str]] = None
+    for path in glob.glob(os.path.join(_LOCAL_FONT_DIR, "*")):
+        if not path.lower().endswith((".ttf", ".otf")):
+            continue
+        bn = os.path.basename(path).lower()
+        bn_norm = re.sub(r"[^a-z0-9]", "", bn)
+        if target and target not in bn_norm:
+            continue
+        has_b = any(w in bn for w in ("bold", "bd", "heavy"))
+        has_i = any(w in bn for w in ("italic", "oblique", "it", "bi"))
+        score = (2 if has_b == is_bold else 0) + (2 if has_i == is_italic else 0)
+        if best is None or score > best[0]:
+            best = (score, path)
+    return best[1] if best else None
+
+
+def _pick_installed_qt_family(clean: str, candidates: List[str]) -> str:
+    installed = set(QFontDatabase.families())
+    for fam in ([clean] + candidates if clean else candidates):
+        if fam in installed and len(QFontDatabase.styles(fam)) >= 2:
+            return fam
+    for fam in ([clean] + candidates if clean else candidates):
+        if fam in installed:
+            return fam
+    return ""
+
+
 def resolve_linux_font(pdf_font_name: str, flags: int) -> Tuple[Optional[str], str, str]:
     """
     Returns (system_ttf_path_or_None, base14_fallback, qt_family_name).
-    Registers any matched TTF/OTF in QFontDatabase so live Qt preview matches PyMuPDF output.
+    Honors `flags` strictly for bold/italic and never pollutes QFontDatabase with
+    single-weight subset fonts.
     """
+    _load_local_fonts()
+
     low = pdf_font_name.lower()
-    is_italic = bool(flags & 2) or any(w in low for w in ("italic", "oblique", "slant"))
+    is_italic = bool(flags & 2)
+    is_bold = bool(flags & 16)
     is_mono = bool(flags & 8) or any(w in low for w in ("mono", "courier", "consolas", "menlo", "code"))
-    is_serif = bool(flags & 4) or any(w in low for w in ("times", "serif", "georgia", "garamond", "palatino", "cambria", "roman"))
-    is_bold = bool(flags & 16) or any(w in low for w in ("bold", "heavy", "black", "semibold", "demi"))
+    is_serif = bool(flags & 4) or any(w in low for w in ("times", "serif", "georgia", "garamond", "palatino", "cambria", "caladea"))
 
     if is_mono:
         base14 = {
             (False, False): "cour", (True, False): "cobo",
             (False, True): "coit", (True, True): "cobi",
         }[(is_bold, is_italic)]
+        qt_candidates = ["Liberation Mono", "Courier New", "DejaVu Sans Mono", "Noto Sans Mono", "Nimbus Mono PS"]
+        fallback_chain = ",".join(qt_candidates) + ",monospace"
     elif is_serif:
         base14 = {
             (False, False): "tiro", (True, False): "tibo",
             (False, True): "tiit", (True, True): "tibi",
         }[(is_bold, is_italic)]
+        qt_candidates = ["Times New Roman", "Liberation Serif", "Caladea", "Noto Serif", "DejaVu Serif", "Nimbus Roman"]
+        fallback_chain = ",".join(qt_candidates) + ",serif"
     else:
         base14 = {
             (False, False): "helv", (True, False): "hebo",
             (False, True): "heit", (True, True): "hebi",
         }[(is_bold, is_italic)]
+        qt_candidates = ["Arial", "Liberation Sans", "Carlito", "Noto Sans", "DejaVu Sans", "Nimbus Sans"]
+        fallback_chain = ",".join(qt_candidates) + ",sans-serif"
 
     clean = _clean_font_family(pdf_font_name)
     cache_key = f"{clean}|{is_bold}|{is_italic}|{is_mono}|{is_serif}"
     if cache_key in _FONT_CACHE:
         return _FONT_CACHE[cache_key]
 
-    fallback_family = "monospace" if is_mono else ("serif" if is_serif else "sans-serif")
-    pattern = clean if clean and len(clean) > 2 else fallback_family
-    pattern += f":weight={'bold' if is_bold else 'regular'}:slant={'italic' if is_italic else 'roman'}"
+    ttf_path = _find_local_font_file(clean, is_bold, is_italic)
+    qt_family = _pick_installed_qt_family(clean, qt_candidates)
 
-    ttf_path: Optional[str] = None
-    qt_family: str = clean or fallback_family
+    if not ttf_path:
+        query_family = f"{clean},{fallback_chain}" if clean and len(clean) > 2 else fallback_chain
+        pattern = f"{query_family}:weight={'bold' if is_bold else 'regular'}:slant={'italic' if is_italic else 'roman'}"
+        try:
+            res = subprocess.run(
+                ["fc-match", "-f", "%{file}\n%{family}", pattern],
+                capture_output=True, text=True, timeout=0.4
+            )
+            lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+            if lines:
+                candidate = lines[0]
+                if (
+                    os.path.isfile(candidate)
+                    and candidate.lower().endswith((".ttf", ".otf"))
+                    and not _is_variable_font_file(candidate)
+                ):
+                    ttf_path = candidate
+                if len(lines) > 1 and not qt_family:
+                    qt_family = lines[1].split(",")[0].strip()
+        except Exception:
+            pass
 
-    try:
-        res = subprocess.run(
-            ["fc-match", "-f", "%{file}\n%{family}", pattern],
-            capture_output=True, text=True, timeout=0.4
-        )
-        lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
-        if lines:
-            candidate = lines[0]
-            if os.path.isfile(candidate) and candidate.lower().endswith((".ttf", ".otf")):
-                ttf_path = candidate
-                if candidate in _QT_LOADED_PATHS:
-                    qt_family = _QT_LOADED_PATHS[candidate]
-                else:
-                    fid = QFontDatabase.addApplicationFont(candidate)
-                    fams = QFontDatabase.applicationFontFamilies(fid) if fid != -1 else []
-                    if fams:
-                        _QT_LOADED_PATHS[candidate] = fams[0]
-                        qt_family = fams[0]
-            if not ttf_path and len(lines) > 1:
-                qt_family = lines[1].split(",")[0].strip()
-    except Exception:
-        pass
+    if not qt_family:
+        qt_family = qt_candidates[0]
 
     _FONT_CACHE[cache_key] = (ttf_path, base14, qt_family)
     return _FONT_CACHE[cache_key]
 
 
-def build_qt_font(pdf_font_name: str, flags: int, pixel_size: int) -> QFont:
+def build_qt_font(
+    pdf_font_name: str,
+    flags: int,
+    pixel_size: int,
+    bold_weight: Optional[int] = None,
+) -> QFont:
     _, _, qt_family = resolve_linux_font(pdf_font_name, flags)
-    low = pdf_font_name.lower()
-    is_italic = bool(flags & 2) or any(w in low for w in ("italic", "oblique", "slant"))
-    is_bold = bool(flags & 16) or any(w in low for w in ("bold", "heavy", "black", "semibold", "demi"))
-
     f = QFont(qt_family)
     f.setPixelSize(max(6, pixel_size))
-    f.setBold(is_bold)
-    f.setItalic(is_italic)
+    f.setItalic(bool(flags & 2))
+    if flags & 16:
+        w = bold_weight if (bold_weight and bold_weight > 400) else 700
+        f.setWeight(QFont.Weight(w))
+    else:
+        f.setWeight(QFont.Weight.Normal)
     return f
 
 
@@ -135,40 +209,25 @@ def _int_to_qcolor(rgb_int: int) -> QColor:
 
 
 class EmbeddedFace:
-    def __init__(self, data):
+    def __init__(self, data: bytes):
         self.data = data
         self.key = hashlib.sha256(data).hexdigest()
         self.font = pymupdf.Font(fontbuffer=data)
 
-    def covers(self, text):
+    def covers(self, text: str) -> bool:
         return all(self.font.has_glyph(ord(char)) for char in set(text))
 
 
-_EMBEDDED_FAMILIES = {}
-
-
-def _pdf_font_key(name):
+def _pdf_font_key(name: str) -> str:
     name = re.sub(r"^[A-Z]{6}\+", "", name).casefold()
     name = re.sub(r"[ _-](book|regular)$", "", name)
     return re.sub(r"[ _-]", "", name)
 
 
-def build_edit_font(op, pixel_size, text=None):
-    text = op.new_text if text is None else text
-    face = op.matching_face(text)
-    if face:
-        if face.key not in _EMBEDDED_FAMILIES:
-            fid = QFontDatabase.addApplicationFontFromData(face.data)
-            families = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
-            _EMBEDDED_FAMILIES[face.key] = families[0] if families else None
-        family = _EMBEDDED_FAMILIES[face.key]
-        if family:
-            font = QFont(family)
-            font.setPixelSize(max(6, pixel_size))
-            font.setBold(bool(op.flags & 16))
-            font.setItalic(bool(op.flags & 2))
-            return font
-    return build_qt_font(op.fallback_font_name(), op.flags, pixel_size)
+def build_edit_font(op, pixel_size: int, text: Optional[str] = None) -> QFont:
+    # Always render Qt preview with clean multi-weight system/local families so
+    # single-weight embedded PDF fonts never poison Regular vs Bold across spans.
+    return build_qt_font(op.fallback_font_name(), op.flags, pixel_size, op.bold_weight)
 
 
 @dataclass
@@ -201,16 +260,26 @@ class TextEditOp:
     bg_color: Optional[QColor] = None
     is_new: bool = False
     embedded_face: Optional[EmbeddedFace] = None
-    original_flags: int = 0
+    original_flags: Optional[int] = None
+    bold_weight: int = 400  # Qt 6 scale: 400=Normal, 700=Bold, 900=Black
 
-    def fallback_font_name(self):
+    def __post_init__(self):
+        if self.original_flags is None:
+            self.original_flags = self.flags
+        if (self.flags & 16) and self.bold_weight <= 400:
+            self.bold_weight = 700
+
+    def fallback_font_name(self) -> str:
         if self.embedded_face:
             return re.sub(r"[ _-](Book|Regular)$", "", self.embedded_face.font.name)
         return self.font_name
 
-    def matching_face(self, text):
-        if (self.embedded_face and not ((self.flags ^ self.original_flags) & 18)
-                and self.embedded_face.covers(text)):
+    def matching_face(self, text: str) -> Optional[EmbeddedFace]:
+        if (
+            self.embedded_face
+            and not ((self.flags ^ (self.original_flags or 0)) & 18)
+            and self.embedded_face.covers(text)
+        ):
             return self.embedded_face
         return None
 
@@ -250,6 +319,14 @@ class TextEditManager:
                             x0, y0, x1, y1 = sp["bbox"]
                             ox, oy = sp["origin"]
                             name = sp.get("font", "Helvetica")
+                            low_name = name.lower()
+                            sp_flags = int(sp.get("flags", 0))
+                            if re.search(r"(?:^|[-_ ,])(bold|heavy|black|semibold|demi|bd)\b|bold", low_name):
+                                sp_flags |= 16
+                            if re.search(r"(?:^|[-_ ,])(italic|oblique|slant)\b|italic|oblique", low_name):
+                                sp_flags |= 2
+                            if any(w in low_name for w in ("times", "serif", "georgia", "garamond", "palatino", "cambria", "caladea")):
+                                sp_flags |= 4
                             refs = font_refs.get(_pdf_font_key(name), ())
                             face = self._embedded_face(doc, next(iter(refs)), face_cache) if len(refs) == 1 else None
                             spans.append(TextSpanInfo(
@@ -259,10 +336,10 @@ class TextEditManager:
                                 origin=QPointF(ox, oy),
                                 text=txt,
                                 font_name=name,
-                                embedded_face=face,
                                 font_size=float(sp.get("size", 12.0)),
-                                flags=int(sp.get("flags", 0)),
+                                flags=sp_flags,
                                 color=_int_to_qcolor(int(sp.get("color", 0))),
+                                embedded_face=face,
                             ))
                 self.pdf_spans[p_idx] = spans
             doc.close()
@@ -288,7 +365,7 @@ class TextEditManager:
     def find_span_at(self, page_index: int, pt: QPointF) -> Optional[Tuple[TextSpanInfo, Optional[TextEditOp]]]:
         page_edits = self.edits.get(page_index, {})
         for op in reversed(list(page_edits.values())):
-            if op.new_text and op.hit_bbox.adjusted(-3, -3, 3, 3).contains(pt):
+            if op.new_text and op.hit_bbox.adjusted(-1, -1, 1, 1).contains(pt):
                 info = TextSpanInfo(
                     span_id=op.span_id,
                     page_index=page_index,
@@ -299,20 +376,30 @@ class TextEditManager:
                     font_size=op.font_size,
                     flags=op.flags,
                     color=op.color,
+                    embedded_face=op.embedded_face,
                 )
                 return info, op
 
-        for sp in self.pdf_spans.get(page_index, []):
-            if sp.span_id in page_edits:
-                continue
-            if sp.bbox.adjusted(-2, -2, 2, 2).contains(pt):
-                return sp, None
+        spans = [sp for sp in self.pdf_spans.get(page_index, []) if sp.span_id not in page_edits]
+
+        # 1. Exact bounding box hit first so tightly spaced lines never steal clicks
+        exact = [sp for sp in spans if sp.bbox.contains(pt)]
+        if exact:
+            exact.sort(key=lambda sp: abs(sp.bbox.center().y() - pt.y()))
+            return exact[0], None
+
+        # 2. Small padding fallback, picking closest vertical center
+        near = [sp for sp in spans if sp.bbox.adjusted(-2, -1.5, 2, 1.5).contains(pt)]
+        if near:
+            near.sort(key=lambda sp: abs(sp.bbox.center().y() - pt.y()))
+            return near[0], None
+
         return None
 
     def commit_edit(self, op: TextEditOp) -> bool:
         page_dict = self.edits.setdefault(op.page_index, {})
         prev = page_dict.get(op.span_id)
-        if not op.is_new and prev is None and op.new_text == op.orig_text:
+        if not op.is_new and prev is None and op.new_text == op.orig_text and op.flags == op.original_flags:
             return False
         if op.is_new and prev is None and not op.new_text.strip():
             return False
@@ -372,7 +459,7 @@ class TextEditManager:
 
             installed_fonts: Dict[str, str] = {}
             used_names = {entry[4] for entry in page.get_fonts()}
-            font_names = (f"rtF{i}" for i in range(len(used_names) + len(page_edits)))
+            font_names = (f"rtF{i}" for i in range(len(used_names) + len(page_edits) + 10))
             for op in page_edits.values():
                 if not op.new_text:
                     continue
@@ -381,19 +468,27 @@ class TextEditManager:
                 if face:
                     if face.key not in installed_fonts:
                         sym = next(name for name in font_names if name not in used_names)
+                        used_names.add(sym)
                         page.insert_font(fontname=sym, fontbuffer=face.data)
                         installed_fonts[face.key] = sym
                     font_ref = installed_fonts[face.key]
-                elif not op.is_new and not ((op.original_flags ^ op.flags) & 18) and standard in pymupdf.Base14_fontdict:
+                elif (
+                    not op.is_new
+                    and not (((op.original_flags or 0) ^ op.flags) & 18)
+                    and standard in pymupdf.Base14_fontdict
+                ):
                     font_ref = standard
                 else:
-                    ttf_path, font_ref, _ = resolve_linux_font(op.fallback_font_name(), op.flags)
+                    ttf_path, base14, _ = resolve_linux_font(op.fallback_font_name(), op.flags)
                     if ttf_path:
                         if ttf_path not in installed_fonts:
                             sym = next(name for name in font_names if name not in used_names)
+                            used_names.add(sym)
                             page.insert_font(fontname=sym, fontfile=ttf_path)
                             installed_fonts[ttf_path] = sym
                         font_ref = installed_fonts[ttf_path]
+                    else:
+                        font_ref = base14
 
                 c = (op.color.redF(), op.color.greenF(), op.color.blueF())
                 page.insert_text(
@@ -406,10 +501,6 @@ class TextEditManager:
 
 
 def sample_background_color(page_img: Optional[QImage], page_pt_size, pdf_rect: QRectF) -> QColor:
-    """
-    Samples multiple points around the span, compositing QPdfDocument's transparent
-    background onto white paper so unrendered pixels never read as solid black.
-    """
     if page_img is None or page_img.isNull() or page_pt_size.width() <= 0 or page_pt_size.height() <= 0:
         return QColor("white")
 
@@ -450,21 +541,24 @@ class InlineTextEditor(QWidget):
         super().__init__(parent)
         self.op: Optional[TextEditOp] = None
         self._scale = 1.0
+        self._anchor_rect = QRectF()
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         self.bar = QFrame(self)
-        self.bar.setFixedHeight(34)
+        self.bar.setObjectName("FormatBar")
+        self.bar.setFixedHeight(36)
         self.bar.setStyleSheet("""
-            QFrame {
+            QFrame#FormatBar {
                 background-color: #18181b;
                 border: 1px solid #3f3f46;
-                border-radius: 8px;
+                border-radius: 9px;
             }
             QPushButton {
                 background: transparent;
                 color: #e4e4e7;
                 font-size: 12px;
                 font-weight: 700;
+                border: none;
                 border-radius: 5px;
                 padding: 2px 8px;
             }
@@ -475,100 +569,190 @@ class InlineTextEditor(QWidget):
                 color: #ffffff;
                 border: 1px solid #3f3f46;
                 border-radius: 5px;
-                padding: 1px 4px;
+                padding: 2px 6px;
                 font-size: 11px;
+            }
+            QSlider::groove:horizontal {
+                background: #3f3f46;
+                height: 4px;
+                border-radius: 2px;
+            }
+            QSlider::sub-page:horizontal {
+                background: #3b82f6;
+                height: 4px;
+                border-radius: 2px;
+            }
+            QSlider::handle:horizontal {
+                background: #ffffff;
+                border: 2px solid #3b82f6;
+                width: 12px;
+                height: 12px;
+                border-radius: 7px;
+                margin: -5px 0;
+            }
+            QSlider:disabled::handle:horizontal {
+                background: #71717a;
+                border-color: #52525b;
+            }
+            QSlider:disabled::sub-page:horizontal {
+                background: #52525b;
+            }
+            QLabel {
+                color: #94a3b8;
+                font-size: 10.5px;
+                font-weight: 600;
+                background: transparent;
+                border: none;
             }
         """)
         bl = QHBoxLayout(self.bar)
-        bl.setContentsMargins(6, 3, 6, 3)
-        bl.setSpacing(4)
+        bl.setContentsMargins(8, 4, 8, 4)
+        bl.setSpacing(6)
 
         self.spin_size = QSpinBox(self.bar)
         self.spin_size.setRange(6, 120)
         self.spin_size.setSuffix("pt")
+        self.spin_size.setFixedWidth(64)
         self.spin_size.valueChanged.connect(self._on_style_changed)
         bl.addWidget(self.spin_size)
 
         self.btn_bold = QPushButton("B", self.bar)
         self.btn_bold.setCheckable(True)
-        self.btn_bold.setFixedWidth(26)
-        self.btn_bold.clicked.connect(self._on_style_toggle)
+        self.btn_bold.setFixedSize(26, 26)
+        self.btn_bold.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_bold.clicked.connect(self._on_bold_toggled)
         bl.addWidget(self.btn_bold)
+
+        self.slider_bold = QSlider(Qt.Orientation.Horizontal, self.bar)
+        self.slider_bold.setRange(0, 100)
+        self.slider_bold.setValue(60)
+        self.slider_bold.setFixedWidth(74)
+        self.slider_bold.setToolTip("Bold Weight")
+        self.slider_bold.valueChanged.connect(self._on_bold_slider)
+        bl.addWidget(self.slider_bold)
+
+        self.lbl_bold = QLabel("60", self.bar)
+        self.lbl_bold.setFixedWidth(22)
+        self.lbl_bold.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bl.addWidget(self.lbl_bold)
 
         self.btn_italic = QPushButton("I", self.bar)
         self.btn_italic.setCheckable(True)
-        self.btn_italic.setFixedWidth(26)
+        self.btn_italic.setFixedSize(26, 26)
+        self.btn_italic.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_italic.clicked.connect(self._on_style_toggle)
         bl.addWidget(self.btn_italic)
 
         self.btn_color = QPushButton("", self.bar)
-        self.btn_color.setFixedSize(22, 22)
+        self.btn_color.setFixedSize(20, 20)
+        self.btn_color.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_color.setToolTip("Text Color")
         self.btn_color.clicked.connect(self._pick_color)
         bl.addWidget(self.btn_color)
 
         self.btn_delete = QPushButton("Del", self.bar)
+        self.btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_delete.setStyleSheet("QPushButton { color: #f87171; } QPushButton:hover { background: #451a1a; }")
         self.btn_delete.clicked.connect(self._delete_span)
         bl.addWidget(self.btn_delete)
 
         self.btn_done = QPushButton("✓", self.bar)
+        self.btn_done.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_done.setStyleSheet("QPushButton { color: #4ade80; } QPushButton:hover { background: #14532d; }")
         self.btn_done.clicked.connect(self.commit)
         bl.addWidget(self.btn_done)
 
+        self.bar.adjustSize()
+
         self.edit = QLineEdit(self)
         self.edit.returnPressed.connect(self.commit)
-        self.edit.textChanged.connect(self._auto_grow)
+        self.edit.textChanged.connect(self._on_text_changed)
         self.hide()
 
     def start_edit(self, op: TextEditOp, screen_rect: QRectF, scale: float):
         self.op = op
         self._scale = max(0.1, scale)
+        self._anchor_rect = QRectF(screen_rect)
 
         self.spin_size.blockSignals(True)
         self.spin_size.setValue(max(6, round(op.font_size)))
         self.spin_size.blockSignals(False)
 
-        low = op.font_name.lower()
-        self.btn_bold.setChecked(bool(op.flags & 16) or any(w in low for w in ("bold", "heavy", "black")))
-        self.btn_italic.setChecked(bool(op.flags & 2) or any(w in low for w in ("italic", "oblique")))
+        is_bold = bool(op.flags & 16)
+        is_italic = bool(op.flags & 2)
+        self.btn_bold.setChecked(is_bold)
+        self.btn_italic.setChecked(is_italic)
+
+        self.slider_bold.blockSignals(True)
+        self.slider_bold.setEnabled(is_bold)
+        if is_bold:
+            val = self._weight_to_slider(op.bold_weight) if op.bold_weight > 400 else 60
+            self.slider_bold.setValue(val)
+            op.bold_weight = self._slider_to_weight(val)
+        else:
+            self.slider_bold.setValue(0)
+            op.bold_weight = 400
+        self.lbl_bold.setText(str(self.slider_bold.value()))
+        self.slider_bold.blockSignals(False)
+
         self._update_color_btn()
 
+        self.edit.blockSignals(True)
         self.edit.setText(op.new_text)
+        self.edit.blockSignals(False)
+
         self._apply_editor_font()
+        self._relayout_widgets()
 
-        bar_h = 38
-        bar_w = 276
-        fm = QFontMetrics(self.edit.font())
-        ed_h = max(24, int(screen_rect.height()) + 8, fm.height() + 8)
-        ed_w = max(140, int(screen_rect.width()) + 36, fm.horizontalAdvance(op.new_text) + 32)
-        total_w = max(ed_w, bar_w)
-
-        vp_w = self.parentWidget().width() if self.parentWidget() else 1000
-        x = max(4, min(int(screen_rect.x()) - 4, max(4, vp_w - total_w - 8)))
-
-        if screen_rect.y() - bar_h - 4 >= 4:
-            y = int(screen_rect.y()) - bar_h - 4
-            self.bar.setGeometry(0, 0, bar_w, 34)
-            self.edit.setGeometry(0, bar_h, ed_w, ed_h)
-        else:
-            y = max(4, int(screen_rect.y()) - 2)
-            self.edit.setGeometry(0, 0, ed_w, ed_h)
-            self.bar.setGeometry(0, ed_h + 4, bar_w, 34)
-
-        self.setGeometry(x, y, total_w, bar_h + ed_h + 8)
         self.show()
         self.raise_()
         self.edit.setFocus()
         self.edit.selectAll()
+
+    def _relayout_widgets(self):
+        if not self.op:
+            return
+
+        bar_sz = self.bar.sizeHint()
+        bar_w = max(bar_sz.width(), 410)
+        bar_h = max(36, bar_sz.height())
+        gap = 6
+
+        fm = QFontMetrics(self.edit.font())
+        ed_w = max(130, int(self._anchor_rect.width()) + 32, fm.horizontalAdvance(self.edit.text()) + 28)
+        ed_h = max(24, int(self._anchor_rect.height()) + 8, fm.height() + 8)
+
+        vp = self.parentWidget()
+        vp_w = vp.width() if vp else 1000
+        vp_h = vp.height() if vp else 800
+
+        ed_w = min(ed_w, max(130, vp_w - 8))
+
+        edit_vx = max(4, min(int(self._anchor_rect.x()) - 4, max(4, vp_w - ed_w - 4)))
+        edit_vy = max(4, min(int(self._anchor_rect.y()) - 4, max(4, vp_h - ed_h - 4)))
+
+        bar_vx = max(4, min(edit_vx, max(4, vp_w - bar_w - 4)))
+        if edit_vy - bar_h - gap >= 4:
+            bar_vy = edit_vy - bar_h - gap
+        else:
+            bar_vy = min(edit_vy + ed_h + gap, max(4, vp_h - bar_h - 4))
+
+        box_x = min(bar_vx, edit_vx)
+        box_y = min(bar_vy, edit_vy)
+        box_r = max(bar_vx + bar_w, edit_vx + ed_w)
+        box_b = max(bar_vy + bar_h, edit_vy + ed_h)
+
+        self.setGeometry(box_x, box_y, box_r - box_x, box_b - box_y)
+        self.bar.setGeometry(bar_vx - box_x, bar_vy - box_y, bar_w, bar_h)
+        self.edit.setGeometry(edit_vx - box_x, edit_vy - box_y, ed_w, ed_h)
+        # Click-through mask so empty area around the bar/input still lets you click other lines
+        self.setMask(QRegion(self.bar.geometry()) | QRegion(self.edit.geometry()))
 
     def _apply_editor_font(self):
         if not self.op:
             return
         px_size = max(9, round(self.op.font_size * self._scale))
         f = build_edit_font(self.op, px_size, self.edit.text())
-        f.setBold(self.btn_bold.isChecked())
-        f.setItalic(self.btn_italic.isChecked())
         self.edit.setFont(f)
 
         bg = self.op.bg_color or QColor("white")
@@ -585,16 +769,32 @@ class InlineTextEditor(QWidget):
             }}
         """)
 
-    def _auto_grow(self, text: str):
-        if self.op and self.op.embedded_face:
-            self._apply_editor_font()
-        fm = QFontMetrics(self.edit.font())
-        needed = max(140, fm.horizontalAdvance(text) + 32)
-        self.edit.setFixedWidth(needed)
-        if needed > self.width():
-            self.setFixedWidth(needed)
+    def _on_text_changed(self, _text: str):
+        if not self.op:
+            return
+        self._relayout_widgets()
+
+    def _on_bold_toggled(self):
+        is_bold = self.btn_bold.isChecked()
+        self.slider_bold.blockSignals(True)
+        self.slider_bold.setEnabled(is_bold)
+        if is_bold and self.slider_bold.value() == 0:
+            self.slider_bold.setValue(60)
+        elif not is_bold:
+            self.slider_bold.setValue(0)
+        self.lbl_bold.setText(str(self.slider_bold.value()))
+        self.slider_bold.blockSignals(False)
+        self._on_style_toggle()
 
     def _on_style_toggle(self):
+        self._on_style_changed()
+        self.edit.setFocus()
+
+    def _on_bold_slider(self, value: int):
+        if not self.op:
+            return
+        self.lbl_bold.setText(str(value))
+        self.op.bold_weight = self._slider_to_weight(value)
         self._on_style_changed()
         self.edit.setFocus()
 
@@ -604,22 +804,29 @@ class InlineTextEditor(QWidget):
         self.op.font_size = float(self.spin_size.value())
         if self.btn_bold.isChecked():
             self.op.flags |= 16
+            self.op.bold_weight = self._slider_to_weight(self.slider_bold.value())
         else:
             self.op.flags &= ~16
+            self.op.bold_weight = 400
         if self.btn_italic.isChecked():
             self.op.flags |= 2
         else:
             self.op.flags &= ~2
         self._apply_editor_font()
-        fm = QFontMetrics(self.edit.font())
-        self.edit.setFixedHeight(max(24, fm.height() + 8))
-        self.setFixedHeight(38 + self.edit.height() + 8)
-        self._auto_grow(self.edit.text())
+        self._relayout_widgets()
+
+    @staticmethod
+    def _slider_to_weight(value: int) -> int:
+        return 400 + int(value * 500 / 100)
+
+    @staticmethod
+    def _weight_to_slider(weight: int) -> int:
+        return max(0, min(100, int((weight - 400) * 100 / 500)))
 
     def _update_color_btn(self):
         c = self.op.color.name() if self.op else "#000000"
         self.btn_color.setStyleSheet(
-            f"QPushButton {{ background-color: {c}; border: 1.5px solid #ffffff; border-radius: 11px; }}"
+            f"QPushButton {{ background-color: {c}; border: 1.5px solid #ffffff; border-radius: 10px; }}"
         )
 
     def _pick_color(self):

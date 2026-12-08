@@ -550,6 +550,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
                                 font_name=existing_op.font_name,
                                 embedded_face=existing_op.embedded_face,
                                 original_flags=existing_op.original_flags,
+                                bold_weight=existing_op.bold_weight,
                                 font_size=existing_op.font_size,
                                 flags=existing_op.flags,
                                 color=QColor(existing_op.color),

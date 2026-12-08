@@ -241,14 +241,13 @@ class DrawboardToolRail(MarkupPalette):
                     background-color: {hex_c};
                     border: 2px solid #2e2e36;
                     border-radius: 12px;
-                    margin-left: 7px;
                 }}
                 QPushButton:hover {{ border: 2px solid #ffffff; }}
             """)
             dot.clicked.connect(
                 lambda _, tl=tool, c=QColor(hex_c), w=width, o=op: self._apply_preset(tl, c, w, o)
             )
-            layout.addWidget(dot)
+            layout.addWidget(dot, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.btn_props = QPushButton("•••", self)
         self.btn_props.setObjectName("RailBtn")

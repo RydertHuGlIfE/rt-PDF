@@ -6,7 +6,8 @@ from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QFileDialog, QMessageBox,
     QStackedWidget, QSplitter, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QLineEdit, QSpinBox, QTabBar, QSizePolicy, QToolButton, QMenu, QListWidget, QListWidgetItem, QStyle
+    QLabel, QPushButton, QLineEdit, QSpinBox, QTabBar, QSizePolicy,
+    QToolButton, QMenu, QListWidget, QListWidgetItem, QStyle
 )
 
 from ui_icons import icon
@@ -260,8 +261,10 @@ class ViewerPage(QWidget):
         if x < 0 and self.btn_radial.isChecked():
             x = palette.geometry().right() + 8
         y = center.y() - panel.height() // 2
-        panel.move(max(0, min(x, area.width() - panel.width())),
-                   max(0, min(y, area.height() - panel.height())))
+        panel.move(
+            max(0, min(x, area.width() - panel.width())),
+            max(0, min(y, area.height() - panel.height())),
+        )
         panel.raise_()
 
     def _on_tool_selected(self, tool):
@@ -279,8 +282,11 @@ class ViewerPage(QWidget):
             return
         palette = self.radial if self.btn_radial.isChecked() else self.tool_rail
         self._anchor = anchor or palette.buttons[self.viewer.current_tool]
-        self.tool_popover.sync_values(self.viewer.current_color, self.viewer.current_width,
-                                      self.viewer.current_opacity)
+        self.tool_popover.sync_values(
+            self.viewer.current_color,
+            self.viewer.current_width,
+            self.viewer.current_opacity,
+        )
         self.tool_popover.adjustSize()
         self._position_tools()
         self.tool_popover.show()
@@ -362,7 +368,10 @@ class PDFReader(QMainWindow):
         strip.addWidget(layout_button)
         strip.addWidget(self.tabbar)
         add = QPushButton(icon("new"), "")
-        add.setStyleSheet("QPushButton { background: #242c3a; border: 1px solid #35435a; border-radius: 8px; } QPushButton:hover { background: #354760; }")
+        add.setStyleSheet(
+            "QPushButton { background: #242c3a; border: 1px solid #35435a; border-radius: 8px; } "
+            "QPushButton:hover { background: #354760; }"
+        )
         add.setAccessibleName("New tab")
         add.setToolTip("New tab (Ctrl+T)")
         add.setFixedSize(30, 30)
@@ -406,8 +415,11 @@ class PDFReader(QMainWindow):
         self._bind_action("Close tab", "Ctrl+W", lambda: self.close_tab(self.tabbar.currentIndex()))
         self._bind_action("Open PDF", "Ctrl+O", self.open_pdf_in_current_tab)
         for i in range(9):
-            self._bind_action(f"Tab {i + 1}", f"Alt+{i + 1}",
-                              lambda checked=False, idx=i: self.tabbar.setCurrentIndex(idx))
+            self._bind_action(
+                f"Tab {i + 1}",
+                f"Alt+{i + 1}",
+                lambda checked=False, idx=i: self.tabbar.setCurrentIndex(idx),
+            )
         for name, seq, slot in (
             ("Pages", "F4", lambda page: page.btn_sidebar.click()),
             ("Save", "Ctrl+S", lambda page: self.save_document(page)),
@@ -421,7 +433,8 @@ class PDFReader(QMainWindow):
             action = self._bind_action(name, seq, lambda checked=False, fn=slot: fn(self.pages.currentWidget()))
             action.setEnabled(False)
             self.pages.currentChanged.connect(
-                lambda _, act=action: act.setEnabled(isinstance(self.pages.currentWidget(), ViewerPage)))
+                lambda _, act=action: act.setEnabled(isinstance(self.pages.currentWidget(), ViewerPage))
+            )
 
     def _bind_action(self, name, sequence, slot):
         action = QAction(name, self)
@@ -483,7 +496,12 @@ class PDFReader(QMainWindow):
         if idx is None:
             idx = self.tabbar.count()
         self.pages.insertWidget(idx, widget)
-        self.tabbar.insertTab(idx, icon(widget.tool if isinstance(widget, ToolPage) else "document" if isinstance(widget, ViewerPage) else "tools"), title)
+        tab_icon = icon(
+            widget.tool if isinstance(widget, ToolPage)
+            else "document" if isinstance(widget, ViewerPage)
+            else "tools"
+        )
+        self.tabbar.insertTab(idx, tab_icon, title)
         self.tabbar.setTabToolTip(idx, title)
         preferred = self.tabbar.style().styleHint(QStyle.StyleHint.SH_TabBar_CloseButtonPosition)
         if preferred == QTabBar.ButtonPosition.LeftSide.value:
@@ -545,9 +563,13 @@ class PDFReader(QMainWindow):
         if isinstance(widget, ViewerPage):
             widget.viewer.inline_editor.commit()
             if widget.property("dirty"):
-                reply = QMessageBox.question(self, "Unsaved changes", "Close this PDF and discard your edits?",
-                                             QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
-                                             QMessageBox.StandardButton.Cancel)
+                reply = QMessageBox.question(
+                    self,
+                    "Unsaved changes",
+                    "Close this PDF and discard your edits?",
+                    QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
                 if reply != QMessageBox.StandardButton.Discard:
                     return
         self.vertical_tabs.blockSignals(True)
@@ -618,6 +640,7 @@ class PDFReader(QMainWindow):
                 path += ".pdf"
         page.viewer.inline_editor.commit()
         if page.viewer.save_document(path):
+            page.sidebar.load_document(page.viewer.doc)
             self._document_title(page, False)
             self._remember_files([path])
             self.statusBar().showMessage("Saved " + os.path.basename(path), 2500)
@@ -626,12 +649,20 @@ class PDFReader(QMainWindow):
 
     def keyPressEvent(self, event):
         page = self.pages.currentWidget()
-        if (isinstance(page, ViewerPage) and not page.viewer.inline_editor.isVisible()
-                and not isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox))
-                and event.modifiers() == Qt.KeyboardModifier.NoModifier):
-            mapping = {Qt.Key.Key_Escape: ToolType.HAND, Qt.Key.Key_T: ToolType.TEXT_EDIT,
-                       Qt.Key.Key_P: ToolType.PEN, Qt.Key.Key_H: ToolType.HIGHLIGHTER,
-                       Qt.Key.Key_E: ToolType.ERASER, Qt.Key.Key_R: ToolType.RECTANGLE}
+        if (
+            isinstance(page, ViewerPage)
+            and not page.viewer.inline_editor.isVisible()
+            and not isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox))
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+        ):
+            mapping = {
+                Qt.Key.Key_Escape: ToolType.HAND,
+                Qt.Key.Key_T: ToolType.TEXT_EDIT,
+                Qt.Key.Key_P: ToolType.PEN,
+                Qt.Key.Key_H: ToolType.HIGHLIGHTER,
+                Qt.Key.Key_E: ToolType.ERASER,
+                Qt.Key.Key_R: ToolType.RECTANGLE,
+            }
             if event.key() in mapping:
                 page._on_tool_selected(mapping[event.key()])
                 event.accept()
@@ -657,6 +688,7 @@ class PDFReader(QMainWindow):
                 self.open_pdf_in_current_tab(path)
                 event.acceptProposedAction()
                 return
+
 
 def main():
     app = QApplication(sys.argv)
