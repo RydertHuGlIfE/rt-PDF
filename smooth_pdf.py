@@ -23,8 +23,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
     zoomChanged = Signal(float)
     dirtyChanged = Signal(bool)
 
-    TOUCHPAD_GAIN = 6
-    PHASED_WHEEL_GAIN = 2
+    TOUCHPAD_GAIN = 6.0                #inc speed
+    WHEEL_GAIN = 6.5                    #ins speed
+    PHASED_WHEEL_GAIN = 2.0
     FLICK_WINDOW = 0.10
     FLICK_DECAY = 0.24
     DRAG_GAIN = 2
@@ -38,6 +39,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._pan = None
         self.doc = QPdfDocument(self)
         self.verticalScrollBar().setSingleStep(40)
+        self.horizontalScrollBar().setSingleStep(40)
         self.viewport().setMouseTracking(True)
         self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
         self.zoom = 1.0
@@ -78,14 +80,21 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.hud.fitWidthRequested.connect(self.fit_width)
 
         self.smooth_scroll = True
-        self.smooth_time = 65
-        self._pos = 0.0
-        self.target_scroll = 0.0
+        self.smooth_time = 175.0           # matches panning flick momentum feel
+        self.touchpad_smooth_time = 120.0  # responsive 2D glide for touchpad streams
+        self._active_smooth_time = self.smooth_time
+        self._pos_x = 0.0
+        self._pos_y = 0.0
+        self.target_x = 0.0
+        self.target_y = 0.0
+        self._applying_scroll = False
+
         self._clock = QElapsedTimer()
         self.scroll_timer = QTimer(self)
         self.scroll_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.scroll_timer.setInterval(16)
         self.scroll_timer.timeout.connect(self.animate_scroll)
+
         self._pan_samples = deque()
         self._flick_clock = QElapsedTimer()
         self._flick_timer = QTimer(self)
@@ -125,7 +134,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._hover_span = None
 
         self.fit_width()
-        self.verticalScrollBar().setValue(0)
+        self._apply_scroll_values(0, 0)
         self.ann_manager.load_from_pdf(path)
         self.text_manager.load_from_pdf(path)
 
@@ -147,8 +156,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self.fit_width()
         else:
             self.set_zoom(old_zoom)
-        self.verticalScrollBar().setValue(old_v)
-        self.horizontalScrollBar().setValue(old_h)
+        self._apply_scroll_values(old_h, old_v)
         return True
 
     def save_document(self, output_path: str) -> bool:
@@ -196,8 +204,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.zoomChanged.emit(self.zoom)
         self.hud.set_zoom(self.zoom)
 
-        vb.setValue(round(ry * self._total_h - ay))
-        hb.setValue(round(rx * self._total_w - ax))
+        self._apply_scroll_values(rx * self._total_w - ax, ry * self._total_h - ay)
         self._sharp.start()
         vp.update()
 
@@ -215,15 +222,17 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self.inline_editor.commit()
             top_y, _, _ = self._tops[page_index]
             target = max(0.0, float(top_y - self.GAP))
-            bar = self.verticalScrollBar()
-            target = max(float(bar.minimum()), min(target, float(bar.maximum())))
+            vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
+            target = max(float(vb.minimum()), min(target, float(vb.maximum())))
             if self.smooth_scroll:
-                self._pos = float(bar.value())
-                self.target_scroll = target
+                self._pos_x = self.target_x = float(hb.value())
+                self._pos_y = float(vb.value())
+                self.target_y = target
+                self._active_smooth_time = self.smooth_time
                 self._clock.start()
                 self.scroll_timer.start()
             else:
-                bar.setValue(round(target))
+                self._apply_scroll_values(hb.value(), target)
             self.viewport().update()
 
     def set_tool(self, tool: ToolType):
@@ -287,8 +296,16 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.dirtyChanged.emit(True)
         self.viewport().update()
 
+    def _apply_scroll_values(self, x: float, y: float):
+        self._applying_scroll = True
+        try:
+            self.horizontalScrollBar().setValue(round(x))
+            self.verticalScrollBar().setValue(round(y))
+        finally:
+            self._applying_scroll = False
+
     def _on_scrolled(self):
-        if self.scroll_timer.isActive() and self.verticalScrollBar().value() != round(self._pos):
+        if not self._applying_scroll and self.scroll_timer.isActive():
             self.scroll_timer.stop()
         if self.inline_editor.isVisible():
             self.inline_editor.commit()
@@ -389,8 +406,14 @@ class SmoothPdfViewer(QAbstractScrollArea):
         return self._render(i, w, h)
 
     def _prefetch(self):
-        if (not self.isVisible() or not self._visible or self._sharp.isActive()
-                or self.scroll_timer.isActive() or self._flick_timer.isActive() or self._pan is not None):
+        if (
+            not self.isVisible()
+            or not self._visible
+            or self._sharp.isActive()
+            or self.scroll_timer.isActive()
+            or self._flick_timer.isActive()
+            or self._pan is not None
+        ):
             return
         lo = max(min(self._visible) - 2, 0)
         hi = min(max(self._visible) + 2, len(self._tops) - 1)
@@ -442,12 +465,10 @@ class SmoothPdfViewer(QAbstractScrollArea):
             pts = self.doc.pagePointSize(i)
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-            # Mask original glyphs currently open in InlineTextEditor so they don't ghost
             if active_op is not None and active_op.page_index == i and not active_op.is_new:
                 cover = self._page_to_screen_rect(i, active_op.orig_bbox).adjusted(-2, -1, 2, 1)
                 p.fillRect(cover, active_op.bg_color or QColor("white"))
 
-            # Live preview of committed Sejda-style text edits & additions
             for op in self.text_manager.edits.get(i, {}).values():
                 if active_op is not None and active_op.span_id == op.span_id:
                     continue
@@ -512,12 +533,23 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self.inline_editor.commit()
 
         button = event.button()
-        if (self._tops and self._current_stroke is None and self._pan is None
-                and (button == Qt.MouseButton.MiddleButton
-                     or (button == Qt.MouseButton.LeftButton and self.current_tool == ToolType.HAND))):
+        if (
+            self._tops
+            and self._current_stroke is None
+            and self._pan is None
+            and (
+                button == Qt.MouseButton.MiddleButton
+                or (button == Qt.MouseButton.LeftButton and self.current_tool == ToolType.HAND)
+            )
+        ):
             self.scroll_timer.stop()
-            self._pan = (button, event.position(), self.horizontalScrollBar().value(),
-                         self.verticalScrollBar().value(), self.viewport().cursor())
+            self._pan = (
+                button,
+                event.position(),
+                self.horizontalScrollBar().value(),
+                self.verticalScrollBar().value(),
+                self.viewport().cursor(),
+            )
             self._pan_samples.clear()
             self._record_pan_position()
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -698,8 +730,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
     def _drag_to(self, point):
         _, origin, x, y, _ = self._pan
         delta = point - origin
-        self.horizontalScrollBar().setValue(x - round(delta.x() * self.DRAG_GAIN))
-        self.verticalScrollBar().setValue(y - round(delta.y() * self.DRAG_GAIN))
+        self._apply_scroll_values(x - round(delta.x() * self.DRAG_GAIN), y - round(delta.y() * self.DRAG_GAIN))
         self._record_pan_position()
 
     def stop_scrolling(self):
@@ -742,8 +773,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         if y != position.y():
             self._flick_velocity.setY(0)
         self._flick_position = QPointF(x, y)
-        horizontal.setValue(round(x))
-        vertical.setValue(round(y))
+        self._apply_scroll_values(x, y)
         if math.hypot(self._flick_velocity.x(), self._flick_velocity.y()) < 25:
             self._flick_timer.stop()
             self._prefetch_timer.start()
@@ -805,39 +835,71 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
         vertical, horizontal = self.verticalScrollBar(), self.horizontalScrollBar()
         if not pixels.isNull():
-            # Touchpads already deliver pixel movement and platform momentum.
-            self.scroll_timer.stop()
-            horizontal.setValue(horizontal.value() - pixels.x() * self.TOUCHPAD_GAIN)
-            vertical.setValue(vertical.value() - pixels.y() * self.TOUCHPAD_GAIN)
-        else:
-            gain = self.PHASED_WHEEL_GAIN if event.phase() != Qt.ScrollPhase.NoScrollPhase else 1
-            horizontal.setValue(horizontal.value() - round(gain * angle.x() * horizontal.singleStep() / 40))
-            delta = gain * angle.y() * vertical.singleStep() / 40
-            if delta and self.smooth_scroll:
-                if not self.scroll_timer.isActive():
-                    self._pos = self.target_scroll = float(vertical.value())
-                    self._clock.start()
-                target = min(vertical.maximum(), max(vertical.minimum(), self.target_scroll - delta))
-                self.target_scroll = target
-                if not self.scroll_timer.isActive() and target != self._pos:
-                    self.scroll_timer.start()
-            elif delta:
+            if event.phase() == Qt.ScrollPhase.ScrollMomentum:
                 self.scroll_timer.stop()
-                vertical.setValue(vertical.value() - round(delta))
+                self._apply_scroll_values(
+                    horizontal.value() - pixels.x() * self.TOUCHPAD_GAIN,
+                    vertical.value() - pixels.y() * self.TOUCHPAD_GAIN,
+                )
+                event.accept()
+                return
+            dx = pixels.x() * self.TOUCHPAD_GAIN
+            dy = pixels.y() * self.TOUCHPAD_GAIN
+            smooth_ms = self.touchpad_smooth_time
+        else:
+            gain = self.PHASED_WHEEL_GAIN if event.phase() != Qt.ScrollPhase.NoScrollPhase else 1.0
+            dx = gain * angle.x() * horizontal.singleStep() / 40.0 * self.WHEEL_GAIN
+            dy = gain * angle.y() * vertical.singleStep() / 40.0 * self.WHEEL_GAIN
+            if (event.modifiers() & Qt.KeyboardModifier.ShiftModifier) and dx == 0:
+                dx, dy = dy, 0.0
+            smooth_ms = self.smooth_time
+
+        if not (dx or dy):
+            event.accept()
+            return
+
+        if not self.smooth_scroll:
+            self.scroll_timer.stop()
+            self._apply_scroll_values(horizontal.value() - dx, vertical.value() - dy)
+            event.accept()
+            return
+
+        if not self.scroll_timer.isActive():
+            self._pos_x = self.target_x = float(horizontal.value())
+            self._pos_y = self.target_y = float(vertical.value())
+            self._clock.start()
+
+        self._active_smooth_time = smooth_ms
+        self.target_x = min(float(horizontal.maximum()), max(float(horizontal.minimum()), self.target_x - dx))
+        self.target_y = min(float(vertical.maximum()), max(float(vertical.minimum()), self.target_y - dy))
+
+        if not self.scroll_timer.isActive() and (self.target_x != self._pos_x or self.target_y != self._pos_y):
+            self.scroll_timer.start()
         event.accept()
 
     def animate_scroll(self):
-        bar = self.verticalScrollBar()
+        hb, vb = self.horizontalScrollBar(), self.verticalScrollBar()
         dt = min(self._clock.restart(), 50)
-        target = min(bar.maximum(), max(bar.minimum(), self.target_scroll))
-        self._pos = min(bar.maximum(), max(bar.minimum(), self._pos))
-        diff = target - self._pos
-        self._pos += diff * (1 - math.exp(-dt / self.smooth_time))
-        if abs(target - self._pos) < 1:
-            self._pos = target
+        tx = min(float(hb.maximum()), max(float(hb.minimum()), self.target_x))
+        ty = min(float(vb.maximum()), max(float(vb.minimum()), self.target_y))
+        self._pos_x = min(float(hb.maximum()), max(float(hb.minimum()), self._pos_x))
+        self._pos_y = min(float(vb.maximum()), max(float(vb.minimum()), self._pos_y))
+
+        factor = 1.0 - math.exp(-dt / max(1.0, self._active_smooth_time))
+        self._pos_x += (tx - self._pos_x) * factor
+        self._pos_y += (ty - self._pos_y) * factor
+
+        done_x = abs(tx - self._pos_x) < 0.5
+        done_y = abs(ty - self._pos_y) < 0.5
+        if done_x:
+            self._pos_x = tx
+        if done_y:
+            self._pos_y = ty
+
+        self._apply_scroll_values(self._pos_x, self._pos_y)
+        if done_x and done_y:
             self.scroll_timer.stop()
             self._prefetch_timer.start()
-        bar.setValue(round(self._pos))
 
     def viewportEvent(self, event):
         if event.type() == QEvent.Type.Hide and hasattr(self, "_flick_timer"):
