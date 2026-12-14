@@ -25,11 +25,14 @@ class Presentation(QDialog):
         self.controls = QFrame(self)
         self.controls.setObjectName("Slides")
         self.controls.setStyleSheet("""
-            QFrame#Slides { background: #181b22; border: 1px solid #414653; border-radius: 14px; }
-            QLabel, QPushButton { color: #eef2fc; font-size: 13px; padding: 6px 10px; }
-            QPushButton { background: #2a3040; border: none; border-radius: 8px; }
-            QPushButton:hover { background: #36558a; }
-            QPushButton:disabled { color: #838998; }
+            QFrame#Slides { background: #282133; border: 1px solid #594c6c; border-radius: 24px; }
+            QLabel, QPushButton { color: #efe6fb; font-size: 14px; padding: 9px 14px; }
+            QPushButton { background: #463757; border: none; border-radius: 17px; }
+            QPushButton:hover { background: #654985; }
+            QPushButton#Exit { background: #cfb4ff; color: #35155e; font-weight: 600; }
+            QPushButton#Exit:hover { background: #e2cbff; }
+            QPushButton:pressed { border-radius: 10px; }
+            QPushButton:disabled { color: #a99db7; background: #352e40; }
         """)
         layout = QHBoxLayout(self.controls)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -47,7 +50,7 @@ class Presentation(QDialog):
         self.counter = QLabel()
         layout.addWidget(self.counter)
         self.next = button("Next  ›", lambda: self._go(self.page + 1))
-        button("Exit  Esc", self.reject)
+        button("Exit  Esc", self.reject).setObjectName("Exit")
         self._go(self.page)
         self._show_controls()
 

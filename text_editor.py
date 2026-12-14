@@ -15,10 +15,11 @@ from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion, QShortcut
 from PySide6.QtWidgets import (
     QBoxLayout, QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QSlider, QDoubleSpinBox, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QVBoxLayout, QWidget,
 )
 
 from ui_icons import icon
+from material import WaveSlider, ON_PRIMARY
 
 
 # Cache: key -> (ttf_path_or_None, base14_code, qt_family_name)
@@ -606,52 +607,22 @@ class InlineTextEditor(QWidget):
         self.bar = QFrame(self)
         self.bar.setObjectName("FormatBar")
         self.bar.setStyleSheet("""
-            QFrame#FormatBar {
-                background: #191d26;
-                border: 1px solid #394354;
-                border-radius: 10px;
-            }
-            QFrame#SizeGroup {
-                background: #282f3c;
-                border: 1px solid #414d61;
-                border-radius: 6px;
-            }
-            QPushButton {
-                background: transparent;
-                color: #eaf0fa;
-                font-size: 15px;
-                font-weight: 700;
-                padding: 0;
-                border: 1px solid transparent;
-                border-radius: 5px;
-            }
-            QPushButton:hover { background: #354053; }
-            QPushButton:pressed { background: #465674; }
-            QPushButton:checked { background: #294f86; border-color: #487bc3; color: white; }
-            QPushButton#Delete:hover { background: #522c38; }
-            QPushButton#Done { background: #2866d5; color: white; font-size: 13px; font-weight: 600; }
-            QPushButton#Done:hover { background: #377be9; }
-            QPushButton:focus { border-color: #97c4ff; }
-            QDoubleSpinBox {
-                background: #151a23;
-                color: #f1f5fc;
-                border: 1px solid transparent;
-                font-size: 13px;
-                padding: 0;
-                selection-background-color: #356ab8;
-            }
-            QDoubleSpinBox:focus { border-color: #75abff; }
-            QFrame#Rule { background: #414b5f; }
-            QSlider { background: transparent; }
-            QSlider::groove:horizontal { background: #414b5f; height: 4px; border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #649fff; border-radius: 2px; }
-            QSlider::handle:horizontal {
-                background: #e6f1ff;
-                width: 12px;
-                margin: -4px 0;
-                border-radius: 6px;
-            }
-            QLabel { color: #b9c7dc; font-size: 12px; background: transparent; }
+            QFrame#FormatBar { background: #251e30; border: 1px solid #655777; border-radius: 22px; }
+            QFrame#SizeGroup { background: #413451; border: none; border-radius: 17px; }
+            QPushButton { background: transparent; color: #efe4fc; font-size: 15px;
+                font-weight: 700; padding: 0; border: 1px solid transparent; border-radius: 17px; }
+            QPushButton:hover { background: #534069; }
+            QPushButton:checked { background: #6d4d9d; border-radius: 10px; color: white; }
+            QPushButton#Delete:hover { background: #633143; }
+            QPushButton#Done { background: #cfb4ff; color: #35155e; font-size: 14px; font-weight: 600; }
+            QPushButton#Done:hover { background: #e1ccff; }
+            QPushButton:pressed { background: #755593; border-radius: 9px; }
+            QPushButton:focus { border-color: #f3e6ff; }
+            QDoubleSpinBox { background: #302739; color: #f7eeff; border: 1px solid transparent;
+                font-size: 14px; padding: 0; border-radius: 8px; selection-background-color: #7958a8; }
+            QDoubleSpinBox:focus { border-color: #cfb4ff; }
+            QFrame#Rule { background: #544767; }
+            QLabel { color: #d4c6e1; font-size: 13px; background: transparent; }
         """)
         layout = QVBoxLayout(self.bar)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -673,7 +644,7 @@ class InlineTextEditor(QWidget):
         self.spin_size.setButtonSymbols(QDoubleSpinBox.NoButtons)
         self.spin_size.setSuffix(" pt")
         self.spin_size.setAlignment(Qt.AlignCenter)
-        self.spin_size.setFixedSize(70, 30)
+        self.spin_size.setFixedSize(72, 32)
         self.spin_size.setAccessibleName("Font size in points")
         self.spin_size.setToolTip("Font size in points")
         self.spin_size.valueChanged.connect(self._on_size_changed)
@@ -703,7 +674,7 @@ class InlineTextEditor(QWidget):
         self.btn_color.setStyleSheet("QPushButton { padding-bottom: 6px; font-weight: 600; }")
         self.swatch = QFrame(self.btn_color)
         self.swatch.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.swatch.setGeometry(6, 21, 18, 5)
+        self.swatch.setGeometry(8, 23, 18, 5)
         actions.addWidget(self.btn_bold)
         actions.addWidget(self.btn_italic)
         actions.addWidget(self.btn_color)
@@ -715,7 +686,7 @@ class InlineTextEditor(QWidget):
         actions.addSpacing(3)
         self.btn_delete = self._button("Delete this text", self._delete_span, symbol="trash", color="#ff9494")
         self.btn_delete.setObjectName("Delete")
-        self.btn_done = self._button("Apply edit (Enter)", self.commit, symbol="check", color="#ffffff")
+        self.btn_done = self._button("Apply edit (Enter)", self.commit, symbol="check", color=ON_PRIMARY)
         self.btn_done.setObjectName("Done")
         actions.addWidget(self.btn_delete)
         actions.addWidget(self.btn_done)
@@ -724,7 +695,7 @@ class InlineTextEditor(QWidget):
         weights = QHBoxLayout(self.weight_row)
         weights.setContentsMargins(5, 0, 5, 0)
         weights.setSpacing(8)
-        self.slider_bold = QSlider(Qt.Horizontal)
+        self.slider_bold = WaveSlider()
         self.slider_bold.setRange(0, 100)
         self.slider_bold.setFixedHeight(22)
         self.slider_bold.setCursor(Qt.PointingHandCursor)
@@ -748,11 +719,11 @@ class InlineTextEditor(QWidget):
             control.installEventFilter(self)
         self.hide()
 
-    def _button(self, title, action, *, text="", symbol=None, color="#eaf0fa"):
+    def _button(self, title, action, *, text="", symbol=None, color="#f3edff"):
         button = QPushButton(text, self.bar)
         button.setToolTip(title)
         button.setAccessibleName(title)
-        button.setFixedSize(30, 30)
+        button.setFixedSize(34, 34)
         button.setCursor(Qt.PointingHandCursor)
         if symbol:
             button.setIcon(icon(symbol, color))
@@ -840,10 +811,10 @@ class InlineTextEditor(QWidget):
         vp_h = vp.height() if vp else 800
 
         # Keep the arrows and actions at usable sizes in narrow split panes.
-        narrow = vp_w < 380
+        narrow = vp_w < 430
         self.btn_done.setText("" if narrow else " Done")
-        self.btn_done.setFixedWidth(30 if narrow else 72)
-        self.controls.setDirection(QBoxLayout.TopToBottom if vp_w < 340 else QBoxLayout.LeftToRight)
+        self.btn_done.setFixedWidth(34 if narrow else 78)
+        self.controls.setDirection(QBoxLayout.TopToBottom if vp_w < 370 else QBoxLayout.LeftToRight)
         # The bar can still be hidden when its first geometry is calculated.
         self.action_layout.invalidate()
         self.controls.invalidate()
@@ -890,9 +861,9 @@ class InlineTextEditor(QWidget):
             QLineEdit {{
                 background-color: {bg.name()};
                 color: {fg.name()};
-                selection-background-color: #3b82f6;
+                selection-background-color: #7850b5;
                 selection-color: #ffffff;
-                border: 1.5px solid #3b82f6;
+                border: 1.5px solid #7850b5;
                 border-radius: 4px;
                 padding: 0px 4px;
             }}
@@ -969,7 +940,7 @@ class InlineTextEditor(QWidget):
 
     def _update_color_btn(self):
         c = self.op.color.name() if self.op else "#000000"
-        self.swatch.setStyleSheet(f"background: {c}; border: 1px solid #a5b4c9; border-radius: 2px;")
+        self.swatch.setStyleSheet(f"background: {c}; border: 1px solid #cebddc; border-radius: 2px;")
         self.btn_color.setToolTip(f"Text color ({c})")
 
     def _pick_color(self):

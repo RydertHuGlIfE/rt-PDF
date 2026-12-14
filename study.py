@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from annotation import AnnotationStroke, ToolType
 from ui_icons import icon
+from material import FORM, TEXT, PRIMARY, TONAL, MUTED, HIGH, ShapeButton
 
 
 def bookmark_key(viewer):
@@ -90,17 +91,10 @@ class NoteDialog(QDialog):
         super().__init__(parent)
         existing = stroke.text if stroke else ""
         self.setWindowTitle(f"{'Edit' if existing else 'Add'} note · Page {page + 1}")
-        self.resize(390, 225)
-        self.setStyleSheet("""
-            QDialog { background: #191d25; }
-            QPlainTextEdit { background: #10131a; color: #f2f4f8; border: 1px solid #466799;
-                             border-radius: 6px; padding: 7px; font-size: 14px; }
-            QLabel { color: #b0bdd1; }
-            QPushButton { background: #282f3a; color: #eef2fa; border: none;
-                          border-radius: 5px; padding: 8px 12px; }
-            QPushButton:hover { background: #344661; }
-            QPushButton#Primary { background: #2866d5; }
-            QPushButton:disabled { color: #9ca5b4; background: #272c35; }
+        self.resize(420, 252)
+        self.setStyleSheet(FORM + """
+            QPlainTextEdit { background: #30293c; border-radius: 16px; }
+            QLabel { color: #cbbfd9; font-size: 13px; }
         """)
         layout = QVBoxLayout(self)
         self.editor = QPlainTextEdit(existing)
@@ -142,7 +136,7 @@ class StudyDelegate(QStyledItemDelegate):
 
     def _lines(self, entry, width):
         y = 29
-        for text, color in ((entry.title, "#e9eef7"), (entry.note, "#b8cced")):
+        for text, color in ((entry.title, TEXT), (entry.note, "#e1cbff")):
             if not text:
                 continue
             rect = QRect(10, y, max(40, width - 20), 10000)
@@ -157,15 +151,19 @@ class StudyDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index):
         width = self.parent().viewport().width()
         bottom = max((rect.bottom() for rect, *_ in self._lines(index.data(Qt.UserRole), width)), default=26)
-        return QSize(width, bottom + 12)
+        return QSize(width, bottom + 16)
 
     def paint(self, painter, option, index):
         entry = index.data(Qt.UserRole)
         painter.save()
         painter.translate(option.rect.topLeft())
         width, height = option.rect.width(), option.rect.height()
-        if option.state & (QStyle.State_Selected | QStyle.State_MouseOver):
-            painter.fillRect(0, 0, width, height, QColor("#213858" if option.state & QStyle.State_Selected else "#242a35"))
+        color = TONAL if option.state & QStyle.State_Selected else (
+            "#3c324b" if option.state & QStyle.State_MouseOver else HIGH)
+        painter.setRenderHint(painter.RenderHint.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawRoundedRect(0, 0, width, height - 4, 15, 15)
         painter.setFont(self.small)
         if entry.color:
             painter.setPen(Qt.NoPen)
@@ -174,15 +172,14 @@ class StudyDelegate(QStyledItemDelegate):
             painter.drawEllipse(11, 12, 10, 10)
         else:
             glyph = {"Bookmark": "bookmark", "Outline": "spread", "Note": "note"}[entry.kind]
-            icon(glyph, "#89b5ff").paint(painter, QRect(9, 9, 15, 15))
-        painter.setPen(QColor("#a7b8d0"))
+            icon(glyph, PRIMARY).paint(painter, QRect(9, 9, 15, 15))
+        painter.setPen(QColor(MUTED))
         caption = entry.kind if entry.kind == "Bookmark" else f"{entry.kind}   ·   Page {entry.page + 1}"
         painter.drawText(30, 21, caption)
         painter.setFont(self.font)
         for rect, text, color, wrap in self._lines(entry, width):
             painter.setPen(QColor(color))
             painter.drawText(rect, wrap, text)
-        painter.fillRect(8, height - 1, width - 16, 1, QColor("#303540"))
         painter.restore()
 
 
@@ -191,23 +188,13 @@ class StudyPanel(QWidget):
         super().__init__(parent)
         self.viewer = viewer
         self.color = None
-        self.setStyleSheet("""
-            QPushButton { color: #dbe7fa; background: #262e3b; border: 1px solid #354055;
-                          border-radius: 6px; padding: 6px; font-size: 12px; }
-            QPushButton:hover, QPushButton:focus { border-color: #689ef6; }
-            QPushButton:checked { background: #234677; color: white; }
-            QPushButton#Filter { background: transparent; border: none; color: #a6b0c1; padding: 5px 3px;
-                                border-bottom: 2px solid transparent; border-radius: 0; }
-            QPushButton#Filter:checked { color: white; border-bottom-color: #78aaff; }
-            QPushButton#Filter:hover, QPushButton#Filter:focus { color: #aaccff; }
-            QLineEdit { background: #101318; color: #f3f6ff; padding: 6px; border: 1px solid #383f4d;
-                        border-radius: 6px; font-size: 13px; }
-            QLineEdit:focus { border-color: #689ef6; }
-            QLabel { font-size: 13px; color: #a8b3c4; padding: 8px; }
+        self.setStyleSheet(FORM + """
+            QPushButton { padding: 8px; }
+            QPushButton#Filter { padding: 0; font-size: 12px; font-weight: 500; }
+            QPushButton:checked { background: #574175; }
+            QLineEdit { background: #393144; padding: 8px; border-radius: 18px; font-size: 13px; }
+            QLabel { color: #cbbfd9; padding: 8px; }
             QListWidget { background: transparent; padding: 0; border: none; }
-            QMenu { background: #212732; color: #e9efff; }
-            QMenu::item { padding: 6px 18px; }
-            QMenu::item:selected { background: #2b4a76; }
         """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -221,6 +208,7 @@ class StudyPanel(QWidget):
         self.search.textChanged.connect(self.filter)
         search.addWidget(self.search)
         self.colors = button("", self.choose_color, "sliders")
+        self.colors.setFixedSize(36, 36)
         self.colors.setToolTip("Filter highlights by color")
         self.colors.setAccessibleName("Filter highlights by color")
         search.addWidget(self.colors)
@@ -229,7 +217,9 @@ class StudyPanel(QWidget):
         layout.addLayout(filters)
         self.filters = QButtonGroup(self)
         for i, name in enumerate(("All", "Highlights", "Notes", "Bookmarks")):
-            choice = button(name, self.filter)
+            choice = ShapeButton(name, edge=("first", "middle", "middle", "last")[i],
+                                 padding=4, height=34, size=12)
+            choice.clicked.connect(self.filter)
             choice.setObjectName("Filter")
             choice.setCheckable(True)
             choice.setChecked(i == 0)
@@ -252,6 +242,9 @@ class StudyPanel(QWidget):
         self.empty.setWordWrap(True)
         layout.addWidget(self.empty, 1)
         self.edit_btn = button("Add note to highlight", self.edit_selected, "note")
+        self.edit_btn.setObjectName("NoteAction")
+        self.edit_btn.setStyleSheet("QPushButton#NoteAction { background: #583e79; color: #f2e4ff; }"
+                                    "QPushButton#NoteAction:hover { background: #715395; }")
         layout.addWidget(self.edit_btn)
         self.edit_btn.hide()
         footer = QHBoxLayout()

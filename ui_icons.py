@@ -13,6 +13,11 @@ PATHS = {
     "downloads": "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
     "desktop": "M2 4h20v13H2zM12 17v4m-4 0h8",
     "drive": "M3 14l3-10h12l3 10v6H3zM3 14h18m-4 3h1",
+    "new_folder": "M3 5h7l2 3h9v12H3z M9 14h6 M12 11v6",
+    "list": "M4 6h1m3 0h12M4 12h1m3 0h12M4 18h1m3 0h12",
+    "question": "M12 2a10 10 0 1 1-.01 0 M9 9a3 3 0 1 1 4 2.83q-1 .4-1 2.17 M12 17h.01",
+    "info": "M12 2a10 10 0 1 1-.01 0 M12 11v6 M12 7h.01",
+    "warning": "M12 3 1 21h22z M12 10v4 M12 17h.01",
     "folder": "M3 5h7l2 3h9v12H3z",
     "back": "M20 12H4m7-7-7 7 7 7",
     "forward": "M4 12h16m-7-7 7 7-7 7",
@@ -52,6 +57,9 @@ PATHS = {
     "smooth": "M4 8l4-4 4 4 M8 4v12 M12 16l4 4 4-4 M16 20V8",
     "tools": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "close": "M6 6l12 12M18 6L6 18",
+    "left": "M15 5l-7 7 7 7",
+    "right": "M9 5l7 7-7 7",
+    "save": "M4 3h13l4 4v14H3V3z M7 3v6h9V3 M7 21v-7h10v7",
     "new": "M12 5v14 M5 12h14",
     "document": "M5 2h9l5 5v15H5z M14 2v6h5",
     "recent": "M12 3a9 9 0 1 1-7.9 4.6 M2 4v5h5 M12 7v5l4 2",
@@ -59,8 +67,8 @@ PATHS = {
 }
 
 
-@lru_cache(maxsize=64)
-def icon(kind, color="#bed0ee"):
+@lru_cache(maxsize=128)
+def icon(kind, color="#e3d7f4"):
     data = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
             f'<path d="{PATHS[kind]}" fill="none" stroke="{color}" stroke-width="1.65" '
             'stroke-linejoin="round" stroke-linecap="round"/></svg>')
@@ -77,10 +85,10 @@ def brand_icon():
                 return custom
     return _svg_icon("""
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-          <path fill="#3269df" d="M2 9 24 2 33 31 11 38z"/>
-          <path fill="#91caff" d="M11 3h16l10 10v23H11z"/>
-          <path fill="#e2f2ff" d="M27 3v10h10z"/>
-          <path fill="#245acc" d="M16 17h16v3H16zm0 6h11v3H16z"/>
+          <path fill="#9365da" d="M2 9 24 2 33 31 11 38z"/>
+          <path fill="#d6baff" d="M11 3h16l10 10v23H11z"/>
+          <path fill="#fff0fc" d="M27 3v10h10z"/>
+          <path fill="#552993" d="M16 17h16v3H16zm0 6h11v3H16z"/>
         </svg>
     """, size=256)
 

@@ -170,18 +170,19 @@ class FindBar(QFrame):
         self.viewer = viewer
         self.setObjectName("FindBar")
         self.setStyleSheet("""
-            #FindBar { background: #171a21; border-bottom: 1px solid #303440; }
-            QLineEdit { color: #f2f5fa; background: #101319; border: 1px solid #475976;
-                        border-radius: 6px; padding: 5px 9px; }
-            QLineEdit:focus { border-color: #558fff; }
-            QLabel { color: #bcc9db; font-size: 12px; }
-            QPushButton { color: #e1ecff; background: #282f3c; border: none;
-                          border-radius: 6px; font-size: 16px; }
-            QPushButton:hover { background: #3b5073; }
-            QPushButton:disabled { color: #727885; }
+            #FindBar { background: #1d1923; }
+            QLineEdit { color: #f2ebfc; background: #322a40; border: 1px solid transparent;
+                        border-radius: 19px; padding: 8px 12px; font-size: 14px; }
+            QLineEdit:focus { border-color: #c9a7ff; }
+            QLabel { color: #ded0f1; font-size: 13px; padding: 0 5px; }
+            QPushButton { color: #eee0ff; background: #413352; border: none;
+                          border-radius: 16px; font-size: 18px; }
+            QPushButton:hover, QPushButton:focus { background: #654d84; }
+            QPushButton:disabled { color: #9e91ad; background: #302a38; }
         """)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setContentsMargins(12, 2, 12, 10)
+        layout.setSpacing(4)
         self.input = QLineEdit()
         self.input.setPlaceholderText("Find in PDF")
         self.input.setClearButtonEnabled(True)
@@ -194,7 +195,7 @@ class FindBar(QFrame):
             btn = QPushButton(label)
             btn.setToolTip(tip)
             btn.setAccessibleName(tip)
-            btn.setFixedSize(28, 28)
+            btn.setFixedSize(34, 34)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(fn)
             layout.addWidget(btn)

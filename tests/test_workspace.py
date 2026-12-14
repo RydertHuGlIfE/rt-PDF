@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from annotation import ToolType
 from homepage import HomePage
 from main import PDFReader, ViewerPage
+from material import WaveSlider
 from toolkit import TOOLS
 
 
@@ -27,6 +28,77 @@ class WorkspaceTest(unittest.TestCase):
         self.window.show()
         self.app.processEvents()
         self.addCleanup(self.window.close)
+
+    def test_vertical_tabs_only_expand_or_collapse_on_command(self):
+        window = self.window
+        window.vertical_action.setChecked(True)
+        tabs = window.vertical_tabs
+        button = window.expand_tabs_button
+        first = tabs.itemWidget(tabs.item(0))
+        self.app.processEvents()
+        collapsed = tabs.width()
+        QTest.mouseMove(tabs.viewport(), QPoint(10, 10))
+        self.assertTrue(first.title_label.isHidden())
+        self.assertTrue(first.close_button.isHidden())
+        self.assertEqual(button.text(), "Expand")
+
+        QTest.mouseClick(button, Qt.LeftButton)
+        QTest.mouseMove(window.pages, QPoint(20, 20))
+        window.new_tab()
+        self.app.processEvents()
+        self.assertGreater(tabs.width(), collapsed)
+        self.assertEqual(button.text(), "Collapse")
+        for i in range(tabs.count()):
+            row = tabs.itemWidget(tabs.item(i))
+            self.assertTrue(row.title_label.isVisible())
+            self.assertTrue(row.close_button.isVisible())
+
+        QTest.keyClick(button, Qt.Key_Space)
+        self.assertEqual(tabs.width(), collapsed)
+        self.assertTrue(first.title_label.isHidden())
+
+    def test_recent_files_fit_after_window_shrinks(self):
+        home = self.window.pages.currentWidget()
+        old_files = home.settings.value("recentFiles", [], type=list)
+        self.addCleanup(home.settings.setValue, "recentFiles", old_files)
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as pdf:
+            home.settings.setValue("recentFiles", [pdf.name])
+            home.refresh_recent_files()
+            home.btn_recent_tab.click()
+            self.app.processEvents()
+            files = home.file_list
+            row = files.itemWidget(files.item(0))
+            self.window.resize(650, 550)
+            self.app.processEvents()
+            self.assertEqual(row.width(), files.viewport().width())
+            self.assertEqual(home.columns, 1)
+            self.window.resize(1200, 780)
+            self.app.processEvents()
+            self.assertEqual(row.width(), files.viewport().width())
+            self.assertEqual(home.columns, 2)
+
+    def test_wave_slider_click_drag_and_keyboard(self):
+        slider = WaveSlider()
+        self.addCleanup(slider.close)
+        slider.setRange(10, 110)
+        slider.resize(212, 32)
+        slider.show()
+        self.app.processEvents()
+        values = []
+        slider.valueChanged.connect(values.append)
+        QTest.mousePress(slider, Qt.LeftButton, pos=QPoint(106, 16))
+        self.assertEqual(slider.value(), 60)
+        QTest.mouseMove(slider, QPoint(211, 16))
+        QTest.mouseRelease(slider, Qt.LeftButton, pos=QPoint(211, 16))
+        self.assertFalse(slider.isSliderDown())
+        self.assertEqual(values, [60, 110])
+        QTest.keyClick(slider, Qt.Key_Left)
+        self.assertEqual(slider.value(), 109)
+        QTest.keyClick(slider, Qt.Key_Home)
+        self.assertEqual(slider.value(), 10)
+        slider.setLayoutDirection(Qt.RightToLeft)
+        QTest.mouseClick(slider, Qt.LeftButton, pos=QPoint(1, 16))
+        self.assertEqual(slider.value(), 110)
 
     def test_file_picker_survives_tab_changes(self):
         window = self.window

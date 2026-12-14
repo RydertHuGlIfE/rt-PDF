@@ -1,23 +1,14 @@
 from PySide6.QtCore import Qt, QSize, QRect, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QFont
 from PySide6.QtWidgets import (
-    QWidget, QPushButton, QVBoxLayout, QHBoxLayout, QLabel,
-    QListWidget, QListWidgetItem, QListView, QFrame,
+    QWidget, QVBoxLayout, QHBoxLayout,
+    QListWidget, QListWidgetItem, QListView,
     QStyle, QStyledItemDelegate, QButtonGroup
 )
 
 from newui import darken_page
 from ui_icons import icon
-
-
-BG = "#0f0f12"
-SURFACE = "#18181b"
-CARD = "#1f1f23"
-BORDER = "#2a2a2f"
-ACCENT = "#3b82f6"
-TEXT_PRIMARY = "#f3f4f6"
-TEXT_SECONDARY = "#a1a1aa"
-TEXT_MUTED = "#71717a"
+from material import CONTAINER, ShapeButton
 
 
 class ThumbDelegate(QStyledItemDelegate):
@@ -34,12 +25,12 @@ class ThumbDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if option.state & QStyle.StateFlag.State_Selected:
-            painter.setBrush(QColor(59, 130, 246, 40))
-            painter.setPen(QPen(QColor("#60a5fa"), 2))
-            painter.drawRoundedRect(frame, 8, 8)
+            painter.setBrush(QColor(191, 147, 255, 80))
+            painter.setPen(QPen(QColor("#d5bdff"), 2))
+            painter.drawRoundedRect(frame, 10, 10)
         elif option.state & QStyle.StateFlag.State_MouseOver:
             painter.setBrush(QColor(255, 255, 255, 10))
-            painter.setPen(QPen(QColor("#3b82f6"), 1.5))
+            painter.setPen(QPen(QColor("#ab8bd9"), 1.5))
             painter.drawRoundedRect(frame, 8, 8)
         if isinstance(icon, QIcon):
             icon.paint(painter, card)
@@ -47,7 +38,7 @@ class ThumbDelegate(QStyledItemDelegate):
             if self.dark_pages and page_rect is not None:
                 target = page_rect.translated(card.topLeft())
                 darken_page(painter, target)
-                painter.setPen(QPen(QColor("#454a54"), 1))
+                painter.setPen(QPen(QColor("#5f5865"), 1))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(target.adjusted(0, 0, -1, -1))
 
@@ -58,7 +49,7 @@ class ThumbDelegate(QStyledItemDelegate):
             font.setPointSize(8)
             font.setWeight(QFont.Weight.Medium)
             painter.setFont(font)
-            painter.setPen(QColor("#94a3b8"))
+            painter.setPen(QColor("#d4c5eb"))
             label = str(page_idx + 1)
             tw = painter.fontMetrics().horizontalAdvance(label)
             painter.drawText(
@@ -90,38 +81,8 @@ class ThumbnailSidebar(QWidget):
         self._rendered = {}
 
         self.setStyleSheet(f"""
-            ThumbnailSidebar {{
-                background-color: {SURFACE};
-                border-right: 1px solid {BORDER};
-            }}
-            QListWidget {{
-                background-color: transparent;
-                border: none;
-                outline: none;
-                padding: 6px;
-            }}
-            QPushButton#Section {{
-                color: #aab4c4; font-size: 12px; padding: 7px 1px;
-                background: transparent; border: none; border-bottom: 2px solid transparent;
-            }}
-            QPushButton#Section:checked {{ color: #f1f5fa; border-bottom-color: #75a8ff; }}
-            QPushButton#Section:hover, QPushButton#Section:focus {{ color: #8cbaff; }}
-            QScrollBar:vertical {{
-                background: transparent;
-                width: 6px;
-                margin: 0;
-            }}
-            QScrollBar::handle:vertical {{
-                background: #3d3d44;
-                border-radius: 3px;
-                min-height: 30px;
-            }}
-            QScrollBar::handle:vertical:hover {{
-                background: #52525b;
-            }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-                height: 0;
-            }}
+            ThumbnailSidebar {{ background: {CONTAINER}; border: none; }}
+            QListWidget {{ background: transparent; border: none; outline: none; padding: 2px; }}
         """)
 
         layout = QVBoxLayout(self)
@@ -129,10 +90,10 @@ class ThumbnailSidebar(QWidget):
         layout.setSpacing(8)
 
         header = QHBoxLayout()
-        header.setSpacing(4)
+        header.setSpacing(0)
         self.tabs = QButtonGroup(self)
-        self.pages_button = QPushButton("Pages")
-        self.study_button = QPushButton("Study")
+        self.pages_button = ShapeButton("Pages", size=13, edge="first", height=38, padding=4)
+        self.study_button = ShapeButton("Study", size=13, edge="last", height=38, padding=6)
         self.study_button.setToolTip("Highlights, notes and bookmarks (F6)")
         for btn in (self.pages_button, self.study_button):
             btn.setObjectName("Section")
@@ -155,14 +116,8 @@ class ThumbnailSidebar(QWidget):
         self.list_widget.itemClicked.connect(self._on_item_clicked)
         self.list_widget.verticalScrollBar().valueChanged.connect(self._queue_thumbnails)
         layout.addWidget(self.list_widget)
-        self.btn_organize = QPushButton(icon("pages"), " Organize")
-        self.btn_organize.setCursor(Qt.PointingHandCursor)
+        self.btn_organize = ShapeButton("Organize", symbol="pages", padding=8)
         self.btn_organize.setToolTip("Organize pages (Ctrl+Shift+O)")
-        self.btn_organize.setStyleSheet("""
-            QPushButton { background: #282e39; color: #eef3ff; border: 1px solid #343e50;
-                          border-radius: 6px; padding: 7px; }
-            QPushButton:hover { background: #364456; }
-        """)
         layout.addWidget(self.btn_organize)
 
     def _set_study(self, enabled):
@@ -219,9 +174,10 @@ class ThumbnailSidebar(QWidget):
             self.pages_button.setText("Pages")
             return
         total_pages = doc.pageCount()
-        self.pages_button.setText(f"Pages ({total_pages})")
+        self.pages_button.setToolTip(f"{total_pages} pages")
+        self.pages_button.setText("Pages")
         blank_pix = QPixmap(110, 145)
-        blank_pix.fill(QColor("#232328"))
+        blank_pix.fill(QColor("#3b3348"))
         self.placeholder = self._make_icon(blank_pix)
         for i in range(total_pages):
             item = QListWidgetItem()

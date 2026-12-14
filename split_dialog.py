@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QSpinBox, QVBoxLayout, QWidget,
 )
 from pdf_ops import parse_page_ranges, split_ranges
+from material import ComboField, ShapeButton
 
 
 def chapter_ranges(outline, total_pages):
@@ -33,11 +34,12 @@ class ChoiceBar(QWidget):
         self.setAttribute(Qt.WA_StyledBackground)
         self.group = QButtonGroup(self)
         row = QHBoxLayout(self)
-        row.setContentsMargins(3, 3, 3, 3)
-        row.setSpacing(3)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(1)
         self.buttons = {}
         for index, (title, value) in enumerate(choices):
-            button = QPushButton(title)
+            edge = "first" if index == 0 else "last" if index == len(choices) - 1 else "middle"
+            button = ShapeButton(title, edge=edge, height=40, size=13, padding=7)
             button.setObjectName("Choice")
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
@@ -102,14 +104,14 @@ class VisualSplitBar(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         step = self.width() / self.total_pages
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#272e3a"))
+        painter.setBrush(QColor("#443856"))
         painter.drawRoundedRect(0, 0, self.width(), 26, 4, 4)
         numbered = step >= 23
         for i, (start, end) in enumerate(self.segments):
             left, right = round((start - 1) * step), round(end * step)
             rect = QRect(left, 0, max(1, right - left - 1), 26)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor("#285596" if i % 2 == 0 else "#286973"))
+            painter.setBrush(QColor("#714f9f" if i % 2 == 0 else "#864964"))
             painter.drawRoundedRect(rect, 4, 4)
             if not numbered:
                 text = f"{start}–{end}" if start != end else str(start)
@@ -120,16 +122,16 @@ class VisualSplitBar(QWidget):
             for index in range(self.total_pages):
                 page = index + 1
                 chosen = any(a <= page <= b for a, b in self.segments)
-                painter.setPen(QColor("#ffffff" if chosen else "#a7b2c6"))
+                painter.setPen(QColor("#ffffff" if chosen else "#d2c1de"))
                 painter.drawText(QRect(round(index * step), 0, round(step), 26), Qt.AlignCenter, str(page))
         if self.hasFocus():
-            painter.setPen(QColor("#b5d4ff"))
+            painter.setPen(QColor("#eee2ff"))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(0, 0, self.width() - 1, 26, 4, 4)
         # Match the marker to the page currently shown in the preview.
         width = max(3, round(step) - 2)
         x = min(self.width() - width, round(step * self.current))
-        painter.fillRect(x, 29, width, 3, QColor("#87baff"))
+        painter.fillRect(x, 29, width, 3, QColor("#d2b3ff"))
 
 
 def stepper(spin, name):
@@ -139,11 +141,11 @@ def stepper(spin, name):
     spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
     spin.setAlignment(Qt.AlignCenter)
     for text, change, description in [("−", spin.stepDown, "Decrease"), ("+", spin.stepUp, "Increase")]:
-        btn = QPushButton(text)
+        btn = ShapeButton(text, height=38, padding=0, size=19)
         btn.setAccessibleName(f"{description} {name.lower()}")
         btn.setCursor(Qt.PointingHandCursor)
         btn.setAutoRepeat(True)
-        btn.setFixedWidth(36)
+        btn.setFixedWidth(38)
         btn.clicked.connect(change)
         row.addWidget(btn)
     row.insertWidget(1, spin, 1)
@@ -192,7 +194,7 @@ class SplitOptions(QWidget):
         self.edit_ranges.setPlaceholderText(f"e.g. 1–3, 5, 7–{total_pages}" if total_pages > 7 else "e.g. 1–2")
         self.edit_ranges.setClearButtonEnabled(True)
         self.form.addRow("Pages", self.edit_ranges)
-        self.chapters = QComboBox()
+        self.chapters = ComboField()
         self.chapters.setAccessibleName("Add a chapter from PDF bookmarks")
         self.chapters.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.chapters.setPlaceholderText("Add a chapter from bookmarks…")

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from homepage import FilenameLabel, _fmt_size
 from ui_icons import icon
+from material import FORM, PRIMARY, TEXT, MUTED
 
 
 class PdfFilter(QSortFilterProxyModel):
@@ -38,7 +39,7 @@ class PdfFilter(QSortFilterProxyModel):
 
 class FileRow(QStyledItemDelegate):
     def sizeHint(self, option, index):
-        return QSize(1, 52)
+        return QSize(1, 60)
 
     def paint(self, painter, option, index):
         model = index.model()
@@ -47,24 +48,24 @@ class FileRow(QStyledItemDelegate):
         r = option.rect.adjusted(4, 2, -4, -2)
         if option.state & (QStyle.State_Selected | QStyle.State_MouseOver):
             painter.setRenderHint(QPainter.Antialiasing)
-            painter.setBrush(QColor("#223c62" if option.state & QStyle.State_Selected else "#242933"))
+            painter.setBrush(QColor("#513a71" if option.state & QStyle.State_Selected else "#342d43"))
             painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(r, 8, 8)
+            painter.drawRoundedRect(r, 16, 16)
         folder = info.isDir()
-        symbol = icon("folder", "#85b7ff") if folder else icon("text", "#ff8c8c")
+        symbol = icon("folder", PRIMARY) if folder else icon("text", "#ffb4ce")
         symbol.paint(painter, r.x() + 10, r.center().y() - 10, 21, 21)
         r.adjust(42, 0, -10, 0)
         font = QFont(option.font)
-        font.setPixelSize(13)
+        font.setPixelSize(14)
         font.setWeight(QFont.Medium)
         painter.setFont(font)
-        painter.setPen(QColor("#eff3fa"))
+        painter.setPen(QColor(TEXT))
         name = painter.fontMetrics().elidedText(info.fileName(), Qt.ElideMiddle, r.width())
         painter.drawText(r.adjusted(0, 0, 0, -16), Qt.AlignVCenter, name)
-        font.setPixelSize(11)
+        font.setPixelSize(12)
         font.setWeight(QFont.Normal)
         painter.setFont(font)
-        painter.setPen(QColor("#a3afc1"))
+        painter.setPen(QColor(MUTED))
         detail = info.lastModified().toString("dd MMM yyyy") if model.folder else info.absolutePath()
         if not folder:
             detail = f"{_fmt_size(info.size())}   ·   {detail}"
@@ -85,30 +86,18 @@ class PdfPicker(QDialog):
         self.multiple = multiple
         self.history = []
         self.position = -1
-        self.setStyleSheet("""
-            QDialog, QListView { background: #15181f; }
-            QLabel, QLineEdit, QPushButton, QListView { color: #e8ecf4; font-size: 13px; }
-            QLabel#Title { font-size: 19px; font-weight: 600; }
-            QLabel#Muted { color: #a0adbf; font-size: 12px; }
-            QFrame#Preview, QListWidget { background: #1c2029; border-radius: 10px; }
-            QListView { border: none; outline: 0; }
-            QListWidget { padding: 6px; }
-            QListWidget::item { padding: 10px 6px; border-radius: 7px; }
-            QListWidget::item:hover, QPushButton:hover { background: #303745; }
-            QListWidget::item:selected, QPushButton:checked { background: #274574; color: white; }
-            QLineEdit, QPushButton { border: 1px solid transparent; border-radius: 7px; }
-            QLineEdit { padding: 7px 9px; background: #101319; border-color: #343c49; }
-            QLineEdit:focus, QPushButton:focus { border-color: #508ff8; }
-            QPushButton { background: #252b36; padding: 7px 14px; font-weight: 500; }
-            QPushButton#Nav { padding: 0; background: transparent; }
-            QPushButton#Nav:disabled { background: #16191e; }
-            QPushButton#Nav:hover, QPushButton#Nav:checked { background: #2e405b; }
-            QPushButton#Primary { background: #3279ed; color: white; font-weight: 600; }
-            QPushButton#Primary:hover { background: #2466d5; }
-            QPushButton#Primary:disabled { color: #92a1b7; background: #2b3442; }
-            QScrollBar:vertical { background: transparent; width: 8px; }
-            QScrollBar::handle:vertical { background: #414956; border-radius: 4px; min-height: 28px; }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        self.setStyleSheet(FORM + """
+            QDialog { background: #151219; }
+            QLabel#Muted { color: #cbc0d7; font-size: 13px; }
+            QFrame#Preview { background: #272131; border-radius: 24px; }
+            QListView { background: #1e1926; padding: 4px; }
+            QListWidget { background: #272131; padding: 8px; }
+            QListWidget::item { padding: 12px 6px; border-radius: 19px; }
+            QListWidget::item:selected { background: #553e76; color: #f6edff; }
+            QPushButton#Nav { padding: 0; border-radius: 18px; background: #352c45; }
+            QPushButton#Nav:disabled { background: #231e2c; }
+            QPushButton#Nav:hover, QPushButton#Nav:checked { background: #55416f; }
+            QLineEdit#Search { border-radius: 20px; padding: 0 12px; }
         """)
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 16, 18, 16)
@@ -119,6 +108,8 @@ class PdfPicker(QDialog):
         heading.setObjectName("Title")
         top.addWidget(heading, 1)
         self.search = QLineEdit()
+        self.search.setObjectName("Search")
+        self.search.setFixedHeight(40)
         self.search.setPlaceholderText("Search this folder")
         self.search.addAction(icon("find"), QLineEdit.LeadingPosition)
         self.search.setClearButtonEnabled(True)
@@ -147,7 +138,7 @@ class PdfPicker(QDialog):
             btn.setCursor(Qt.PointingHandCursor)
             if symbol:
                 btn.setObjectName("Nav")
-                btn.setFixedSize(30, 32)
+                btn.setFixedSize(36, 36)
                 btn.setIcon(icon(symbol))
                 btn.setAccessibleName(label)
                 btn.setToolTip(label)
@@ -375,7 +366,7 @@ class PdfPicker(QDialog):
         index = self.files.currentIndex()
         self.open_button.setEnabled(index.isValid())
         self.open_button.setText("Open PDF")
-        self.thumbnail.setPixmap(icon("document", "#798ba8").pixmap(52, 52))
+        self.thumbnail.setPixmap(icon("document", "#a495bd").pixmap(52, 52))
         self.caption.setText("Select a PDF")
         self.details.clear()
         self.status.setText("")
@@ -386,7 +377,7 @@ class PdfPicker(QDialog):
         self.caption.setText(info.fileName())
         if info.isDir():
             self.open_button.setText("Open folder")
-            self.thumbnail.setPixmap(icon("folder", "#85b7ff").pixmap(62, 62))
+            self.thumbnail.setPixmap(icon("folder", PRIMARY).pixmap(62, 62))
             self.details.setText("Folder")
         else:
             if self.preview.isVisibleTo(self):

@@ -12,6 +12,7 @@ from annotation import save_pdf_copy
 from newui import ReorderList
 from pdf_ops import expand_ranges_to_indices
 from ui_icons import icon
+from material import FORM
 
 
 class PagePreview(QStyledItemDelegate):
@@ -38,21 +39,15 @@ class Organizer(QDialog):
         self.output = None
         self.setWindowTitle("Organize pages")
         self.resize(850, 654)
-        self.setStyleSheet("""
-            QDialog { background: #15181f; }
-            QLabel { color: #c4cede; }
-            QPushButton { background: #282e39; color: #eef3ff; padding: 8px 12px;
-                          border: 0; border-radius: 6px; }
-            QPushButton:hover { background: #364456; }
-            QPushButton:disabled { color: #798293; }
-            QPushButton#Save { background: #296bdd; }
-            QLineEdit { background: #10141a; color: #e7ecf7; border: 1px solid #363e4e;
-                        border-radius: 6px; padding: 7px; }
-            QLineEdit:focus { border-color: #6d9fff; }
-            QListWidget { background: #0f1217; border: 1px solid #303744; border-radius: 8px;
-                          padding: 6px; color: #bfc9d9; outline: 0; }
-            QListWidget::item { border-radius: 6px; padding: 8px; }
-            QListWidget::item:selected { background: #274675; color: white; }
+        self.setStyleSheet(FORM + """
+            QPushButton { padding: 8px 12px; }
+            QListWidget { background: #151219; padding: 8px; }
+            QListWidget::item { border-radius: 18px; padding: 8px; }
+            QListWidget::item:selected { background: #573f7b; color: #f8edff; }
+            QLabel#Count { color: #d6bbff; font-weight: 600; }
+            QPushButton#Remove { color: #ffb9c6; background: #513044; }
+            QPushButton#Remove:disabled { color: #978a9c; background: #332e3d; }
+            QPushButton#Remove:hover { background: #723c54; }
         """)
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 18, 18, 18)
@@ -83,6 +78,7 @@ class Organizer(QDialog):
             return btn
 
         self.count = QLabel()
+        self.count.setObjectName("Count")
         row.addWidget(self.count)
         row.addStretch()
         self.earlier = button(row, "Earlier", lambda: grid.move_to(grid.currentRow() - 1), "back")
@@ -90,6 +86,7 @@ class Organizer(QDialog):
         self.turn = button(row, "Rotate", self.rotate, "rotate")
         self.keep = button(row, "Keep only", self.keep_only)
         self.remove = button(row, "Remove", self.delete_page, "close")
+        self.remove.setObjectName("Remove")
         button(row, "Reset", self.reset)
         delete = QShortcut("Delete", grid)
         delete.setContext(Qt.WidgetShortcut)

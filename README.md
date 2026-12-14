@@ -2,7 +2,7 @@
 
 A fast, lightweight, native Linux PDF reader, inline text editor, annotator, and PDF toolkit built with **Python**, **PySide6**, **PyMuPDF**, **pypdf**, and **Pillow**.
 
-Designed around a clean, dark, canvas-first interface inspired by **Drawboard PDF** and **Sejda**, `rt-PDF` lets you read smoothly, edit existing text directly inside PDFs, mark up documents with vector ink, and run everyday PDF utilities offline on your desktop.
+`rt-PDF` uses a dark Material 3 Expressive theme with lavender accents and connected controls. Read, edit PDF text, annotate and use the PDF tools offline. The interface uses locally installed fonts and keeps the document’s original colors unless you enable dark pages.
 
 ---
 
@@ -11,7 +11,7 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 ### 1. Smooth Viewing & Navigation
 - **Select and copy** — In the selection tool, double-click a word, triple-click a paragraph, or drag across text. Press `Ctrl+C` to copy. Paragraph boundaries follow the text blocks in the PDF. Drag on blank space to pan, or use the middle mouse button anywhere. Drag toward the top or bottom edge to scroll while selecting.
 - **Find** — Press `Ctrl+F` to search the current PDF, including pending text edits. Use `Enter` and `Shift+Enter` to cycle through matches. Press `Esc` to dismiss the search bar. Both search and selection require a text layer.
-- **Split view** — Click **Split view** to compare the two most recently viewed PDFs. If only one is open, choose a second file. Drag the divider to resize the panes. Each has independent navigation, search and editing. The blue line marks the active pane for keyboard shortcuts. Click **Exit split** to return to the active tab.
+- **Split view** — Click **Split view** to compare the two most recently viewed PDFs. If only one is open, choose a second file. Drag the divider to resize the panes. Each has independent navigation, search and editing. The lavender line marks the active pane for keyboard shortcuts. Click **Exit split** to return to the active tab.
 - **Reopen closed tabs** — `Ctrl+Shift+T` restores the most recently closed tab. The app keeps up to 20 entries per session. PDFs reopen from disk with their page, zoom and reading modes. Discarded edits stay discarded. Tool tabs reopen with a fresh form.
 - **60 FPS Smooth Scrolling:** Exponentially damped scrolling for both mouse wheel and high-precision touchpads (toggle with **Smooth** in the viewer header).
 - **Precision Zoom:** `Ctrl + Scroll`, pinch-to-zoom native gestures, toolbar HUD zoom (`25%` – `500%`, lower if needed to fit two pages), and instant **Fit to Width** (`Ctrl+0`).
@@ -45,7 +45,7 @@ Drafts contain unencrypted edit data, including text, under `$XDG_CONFIG_HOME/rt
 - **Radial** in the viewer header switches between the right rail and a floating wheel. Click a selected drawing tool again, use the settings button, or press `A` to open its controls beside the active palette. Drag the wheel by its center or rim. New documents remember the last layout.
 - **Customize the wheel** — Right-click the wheel center, or click its sliders and choose **Customize wheel**. Drag tools into clockwise order and uncheck tools to hide them. Keep at least three visible. Apply saves the layout across tabs and launches. Reset restores the default order in the preview.
 - **Smart highlights** — Press `H` on a selection to mark that exact range. With the highlighter active, click a word or drag over text to highlight whole words across lines. Start on blank space or hold `Shift` while dragging to draw freehand. Use freehand on image-only scans.
-- **Right-Docked Tool Rail:** Slim `54px` vertical rail featuring crisp HiDPI vector icons for:
+- **Right-Docked Tool Rail:** Slim `64px` vertical rail featuring crisp HiDPI vector icons for:
   - **Pan / Scroll** (`Esc`)
   - **Edit PDF Text** (`T`)
   - **Add Text**
@@ -69,7 +69,7 @@ Press `F6` in a document or select **Study** beside **Pages**. Study takes the p
 
 ### 4. Home and PDF tools
 - **Recent files** — Search by filename or look for the first-page preview. Click anywhere on a file row to open it. Hover over shortened names for the full filename. Use × to remove an entry or **Clear list** to clear recent files.
-- **Vertical tabs:** Click the layout button at the top left to switch between horizontal and vertical tabs.
+- **Vertical tabs:** Click the layout button at the top left to switch between horizontal and vertical tabs. Use **Expand** to show tab names and close buttons. **Collapse** returns to icons. Hovering leaves the width unchanged.
 
 Press `Esc` or click **Back to PDF tools** to return to the tools list. Choosing the same tool again reopens its tab with your files, settings and results. Running jobs continue in the background. If a dropdown, file picker or overwrite prompt is open, `Esc` dismisses it first.
 

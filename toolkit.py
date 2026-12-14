@@ -6,15 +6,16 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, Qt, Signal, QSize, QSettings, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QImage, QImageReader, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QBoxLayout, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
+    QApplication, QBoxLayout, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListWidgetItem, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from newui import ReorderList
 from pdf_ops import add_lecture_sheet, expand_ranges_to_indices, parse_page_ranges, revision_entries, stamp_page
-from split_dialog import ChoiceBar, SplitOptions
+from split_dialog import ChoiceBar, SplitOptions, stepper
 from ui_icons import icon
+from material import ComboField, FORM, PRIMARY, ON_PRIMARY
 
 
 TOOLS = {
@@ -27,44 +28,26 @@ TOOLS = {
     "security": ("PDF password", "Set a password or unlock a PDF you own."),
 }
 
-STYLE = """
-    QScrollArea, QWidget#ToolPage { background: #111318; border: 0; }
-    QLabel { color: #d9dfeb; font-size: 13px; }
-    QLabel#Heading { color: #f4f6fa; font-size: 24px; font-weight: 700; }
-    QLabel#Muted { color: #9da9ba; }
-    QLabel#Excerpt { color: #dce8fb; padding: 5px 8px; border-left: 2px solid #e9bd57; }
-    QLabel#Section { color: #e9edf5; font-size: 15px; font-weight: 600; }
-    QFrame#Panel { background: #191c23; border: 1px solid #303541; border-radius: 9px; }
+STYLE = FORM + """
+    QScrollArea, QWidget#ToolPage { background: #151219; border: 0; }
+    QLabel#Heading { color: #f4eaff; font-size: 28px; font-weight: 600; }
+    QLabel#Excerpt { color: #ebddfb; padding: 6px 10px; border-left: 3px solid #ffc4aa; }
+    QLabel#Section { color: #f7eeff; font-size: 17px; font-weight: 600; }
+    QFrame#Panel { background: #272130; border: none; border-radius: 26px; }
     QStackedWidget#Inputs { background: transparent; }
-    QFrame#Source { background: #141820; border: 1px dashed #43536a; border-radius: 9px; }
-    QFrame#Divider { background: #303947; }
-    QWidget#ChoiceBar { background: #10141c; border: 1px solid #303949; border-radius: 8px; }
-    QPushButton#Choice { color: #b5bfd0; background: transparent; border-color: transparent; padding: 6px 4px; }
-    QPushButton#Choice:hover { color: white; background: #202939; }
-    QPushButton#Choice:checked { color: #f2f7ff; background: #254574; border-color: #4174b9; }
-    QPushButton#Choice:focus { border-color: #a7ceff; }
-    QLabel#Extension { color: #b3c5e2; background: #222b39; border-left: 1px solid #363e4e;
-        border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
-    QPushButton, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QListWidget {
-        color: #e6ebf4; background: #242a35; padding: 7px 9px;
-        font-size: 13px; border: 1px solid #363e4e; border-radius: 6px;
-    }
-    QLineEdit, QListWidget { background: #11151c; }
-    QComboBox QAbstractItemView { background: #242a35; color: white; selection-background-color: #31578a; }
-    QListWidget::item { padding: 6px; }
-    QListWidget::item:selected { background: #284369; color: white; }
-    QPushButton:hover, QPushButton:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #6d9fff; }
-    QPushButton:disabled { color: #7c8695; }
-    QPushButton#Link { background: transparent; color: #aecfff; padding: 5px; border: 0; }
-    QPushButton#Link:hover, QPushButton#Link:focus { background: #242e3d; }
-    QPushButton#Primary { background: #2866d5; border-color: #3876e4; color: white; font-weight: 600; }
-    QPushButton#Primary:hover { background: #3476e8; }
-    QPushButton#Primary:disabled { background: #262e3b; border-color: #323b4b; color: #8d9ab0; }
-    QProgressBar { border: none; background: #222b39; }
-    QProgressBar::chunk { background: #69a8fc; }
-    QScrollBar:vertical { width: 7px; background: transparent; }
-    QScrollBar::handle:vertical { background: #414853; border-radius: 3px; min-height: 28px; }
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+    QFrame#Source { background: #211c2a; border: none; border-radius: 26px; }
+    QFrame#Divider { background: #483f55; }
+    QWidget#ChoiceBar { background: transparent; }
+    QPushButton#Choice { padding: 0; font-size: 13px; }
+    QLabel#Extension { color: #e5d2ff; background: #514066;
+        border-top-right-radius: 11px; border-bottom-right-radius: 11px; }
+    QPushButton#Primary { border-radius: 21px; font-size: 14px; }
+    QPushButton#Primary:pressed { border-radius: 12px; }
+    QPushButton#Link { font-size: 13px; }
+    QListWidget { background: #30293d; }
+    QComboBox { padding-right: 36px; }
+    QPushButton#Replace { background: #ffc1cc; color: #531a33; }
+    QPushButton#Replace:hover { background: #ffdce4; }
 """
 
 
@@ -81,7 +64,7 @@ def button(title, action, symbol=None, style=""):
     btn.setObjectName(style)
     btn.setCursor(Qt.PointingHandCursor)
     if symbol:
-        btn.setIcon(icon(symbol))
+        btn.setIcon(icon(symbol, ON_PRIMARY if style == "Primary" else PRIMARY))
     btn.clicked.connect(action)
     return btn
 
@@ -167,7 +150,7 @@ class ToolPage(QStackedWidget):
         outer = QHBoxLayout(page)
         outer.setContentsMargins(24, 12, 24, 14)
         content = QWidget()
-        content.setMaximumWidth(940)
+        content.setMaximumWidth(1000)
         outer.addWidget(content)
         column = QVBoxLayout(content)
         column.setContentsMargins(0, 0, 0, 0)
@@ -182,7 +165,10 @@ class ToolPage(QStackedWidget):
         title, description = TOOLS[tool]
         heading = QHBoxLayout()
         self.mark = QLabel()
-        self.mark.setPixmap(icon(tool, "#8abaff").pixmap(29, 29))
+        self.mark.setFixedSize(44, 44)
+        self.mark.setAlignment(Qt.AlignCenter)
+        self.mark.setStyleSheet("background: #4a3865; border-radius: 15px;")
+        self.mark.setPixmap(icon(tool, PRIMARY).pixmap(24, 24))
         heading.addWidget(self.mark)
         heading.addWidget(label(title, "Heading"), 1)
         self.header.addLayout(heading)
@@ -194,7 +180,7 @@ class ToolPage(QStackedWidget):
         column.addWidget(self.form)
         self.columns = QBoxLayout(QBoxLayout.LeftToRight, self.form)
         self.columns.setContentsMargins(0, 0, 0, 0)
-        self.columns.setSpacing(16)
+        self.columns.setSpacing(12)
         self._build_source()
         self._build_settings()
         self.progress = QProgressBar()
@@ -258,7 +244,7 @@ class ToolPage(QStackedWidget):
         prompt.addStretch()
         kind = "images" if self.tool == "convert" else "PDFs" if self.multiple else "a PDF"
         self.choose = button("Choose " + kind, self.choose_input, "open", "Primary")
-        self.choose.setMinimumSize(155, 40)
+        self.choose.setMinimumSize(168, 48)
         prompt.addWidget(self.choose, 0, Qt.AlignCenter)
         prompt.addWidget(label(f"or drop {kind} here"), 0, Qt.AlignCenter)
         if self.tool != "convert":
@@ -328,7 +314,7 @@ class ToolPage(QStackedWidget):
         panel.setObjectName("Panel")
         self.columns.addWidget(panel, 6, Qt.AlignTop)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(10)
         self.fields = QFormLayout()
         self.fields.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
@@ -375,12 +361,12 @@ class ToolPage(QStackedWidget):
             self.copy_button = button("Copy text", self._copy_text)
             footer.addWidget(self.copy_button)
         self.run_button = button("Save", self.choose_output, style="Primary")
-        self.run_button.setMinimumHeight(38)
+        self.run_button.setMinimumHeight(44)
         footer.addWidget(self.run_button, 1)
         layout.addLayout(footer)
 
     def _combo(self, title, choices):
-        combo = QComboBox()
+        combo = ComboField()
         for name, value in choices:
             combo.addItem(name, value)
         combo.currentIndexChanged.connect(self._refresh)
@@ -392,15 +378,15 @@ class ToolPage(QStackedWidget):
             self.mode = self._combo("Compression", [("Balanced", "medium"), ("Strong", "strong"),
                                                      ("Lossless", "lossless"), ("Target size", "target")])
             self.target = QDoubleSpinBox()
-            self.target.setButtonSymbols(QAbstractSpinBox.PlusMinus)
             self.target.setDecimals(3)
             self.target.setRange(0.001, 1048576)
             self.target.setValue(2)
             self.target.setSuffix(" MiB")
             self.target.valueChanged.connect(self._refresh)
-            self.fields.addRow("Maximum size", self.target)
+            self.target_row = stepper(self.target, "Maximum size")
+            self.fields.addRow("Maximum size", self.target_row)
         elif self.tool == "export":
-            self.mode = QComboBox()
+            self.mode = ComboField()
             self.mode.setAccessibleName("Export format")
             for title, value, symbol in (
                 ("PNG images", "png", "images"), ("JPEG images", "jpg", "images"),
@@ -427,10 +413,10 @@ class ToolPage(QStackedWidget):
             self.mode = self._combo("Page numbers", [("Bottom center", "center"), ("Bottom right", "right"),
                                                        ("Top right", "top"), ("Off", "none")])
             self.start = QSpinBox()
-            self.start.setButtonSymbols(QAbstractSpinBox.PlusMinus)
             self.start.setRange(1, 999999)
             self.start.valueChanged.connect(self._refresh)
-            self.fields.addRow("Start at", self.start)
+            self.start_row = stepper(self.start, "Starting page number")
+            self.fields.addRow("Start at", self.start_row)
             self.watermark = QLineEdit()
             self.watermark.setPlaceholderText("Optional text, e.g. DRAFT")
             self.watermark.setMaxLength(100)
@@ -798,9 +784,9 @@ class ToolPage(QStackedWidget):
             self.fields.setRowVisible(self.study_hint, op in hints)
             self.fields.setRowVisible(self.excerpt, op == "notes" and bool(self.excerpt.text()))
         if op == "compress":
-            self.fields.setRowVisible(self.target, self.mode.currentData() == "target")
+            self.fields.setRowVisible(self.target_row, self.mode.currentData() == "target")
         if op == "stamp":
-            self.fields.setRowVisible(self.start, self.mode.currentData() != "none")
+            self.fields.setRowVisible(self.start_row, self.mode.currentData() != "none")
 
     def _refresh(self):
         op = self.operation
@@ -873,7 +859,7 @@ class ToolPage(QStackedWidget):
             self.filename.clear()
             self.folder.setText("Same folder as input")
         self.summary.setText(error or self._output_summary(op, count))
-        self.summary.setStyleSheet("color: #ffb09d;" if error else "")
+        self.summary.setStyleSheet("color: #ffb6b1;" if error else "")
         self.run_button.setEnabled(bool(self.files) and not error)
         if self.tool == "export":
             self.copy_button.setEnabled(self.run_button.isEnabled())
@@ -934,9 +920,16 @@ class ToolPage(QStackedWidget):
             self._start(destination, options)
             return
         confirm = QWidget()
-        layout = QVBoxLayout(confirm)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        prompt = QLabel(f"Replace the existing file?\n{destination}")
+        outer = QVBoxLayout(confirm)
+        panel = QFrame()
+        panel.setObjectName("Panel")
+        panel.setMaximumWidth(520)
+        outer.addWidget(panel, 0, Qt.AlignCenter)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(14)
+        layout.addWidget(label("Replace the existing file?", "Section"))
+        prompt = QLabel(str(destination))
         prompt.setTextFormat(Qt.TextFormat.PlainText)
         prompt.setWordWrap(True)
         layout.addWidget(prompt)
@@ -944,6 +937,8 @@ class ToolPage(QStackedWidget):
         cancel = QPushButton("Back")
         QShortcut("Esc", cancel).activated.connect(cancel.click)
         replace = QPushButton("Replace file")
+        replace.setObjectName("Replace")
+        row.addStretch()
         row.addWidget(cancel)
         row.addWidget(replace)
         layout.addLayout(row)

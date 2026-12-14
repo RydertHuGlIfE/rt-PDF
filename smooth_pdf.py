@@ -509,7 +509,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
             selected = self._selection_range(page)
             if selected and selected[0] < selected[1]:
                 for box in self.page_text(page).rectangles(*selected):
-                    color = QColor(65, 142, 255, 115)
+                    color = QColor(149, 101, 231, 112)
                     if self.current_tool == ToolType.HIGHLIGHTER:
                         color = QColor(self.current_color)
                         color.setAlpha(120)
@@ -653,8 +653,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
                 return
 
     def _position_hud(self):
-        self.hud.adjustSize()
         vp = self.viewport()
+        self.hud.fit_viewport(vp.width())
+        self.hud.adjustSize()
         x = max(8, (vp.width() - self.hud.width()) // 2)
         y = max(8, vp.height() - self.hud.height() - 16)
         self.hud.move(x, y)
@@ -705,8 +706,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
         if (not presenting and self.current_tool == ToolType.TEXT_EDIT
                 and self._hover_span is not None and self._hover_span.page_index == i):
             hr = self._text_rect(i, self._hover_span.bbox, rect).adjusted(-2, -1, 2, 1)
-            p.setPen(QPen(QColor("#3b82f6"), 1.2, Qt.PenStyle.DashLine))
-            p.setBrush(QColor(59, 130, 246, 28))
+            p.setPen(QPen(QColor("#8550d0"), 1.2, Qt.PenStyle.DashLine))
+            p.setBrush(QColor(142, 84, 218, 28))
             p.drawRoundedRect(hr, 3, 3)
 
         for stroke in self.ann_manager.pages_annotations.get(i, []):
@@ -718,7 +719,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
     def paintEvent(self, event):
         p = QPainter(self.viewport())
         viewport = self.viewport().rect()
-        p.fillRect(viewport, QColor("#0f0f12"))
+        p.fillRect(viewport, QColor("#100e15"))
         visible = set()
         vy = self.verticalScrollBar().value()
         start = bisect_left(self._row_bottoms, vy) * self.columns
