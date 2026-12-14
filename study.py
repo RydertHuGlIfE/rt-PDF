@@ -4,6 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 
+from appearance import ink, style, theme
 from PySide6.QtCore import Qt, QSize, QRect, QRectF, QSettings, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QShortcut
 from PySide6.QtWidgets import (
@@ -12,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from annotation import AnnotationStroke, ToolType
-from ui_icons import icon
+from ui_icons import add_search_icon, icon, set_glyph
 from material import FORM, TEXT, PRIMARY, TONAL, MUTED, HIGH, ShapeButton
 
 
@@ -81,7 +82,7 @@ def button(text, action, symbol=None):
     b = QPushButton(text)
     b.setCursor(Qt.PointingHandCursor)
     if symbol:
-        b.setIcon(icon(symbol))
+        set_glyph(b, symbol)
     b.clicked.connect(action)
     return b
 
@@ -92,7 +93,7 @@ class NoteDialog(QDialog):
         existing = stroke.text if stroke else ""
         self.setWindowTitle(f"{'Edit' if existing else 'Add'} note · Page {page + 1}")
         self.resize(420, 252)
-        self.setStyleSheet(FORM + """
+        style(self, FORM + """
             QPlainTextEdit { background: #30293c; border-radius: 16px; }
             QLabel { color: #cbbfd9; font-size: 13px; }
         """)
@@ -106,7 +107,7 @@ class NoteDialog(QDialog):
         layout.addLayout(actions)
         if existing or (stroke and stroke.tool == ToolType.NOTE):
             remove = button("Remove note", self._remove)
-            remove.setStyleSheet("color: #ff9f9f;")
+            style(remove, "color: #ff9f9f;")
             actions.addWidget(remove)
         actions.addStretch()
         actions.addWidget(button("Cancel", self.reject))
@@ -162,8 +163,9 @@ class StudyDelegate(QStyledItemDelegate):
             "#3c324b" if option.state & QStyle.State_MouseOver else HIGH)
         painter.setRenderHint(painter.RenderHint.Antialiasing)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(color))
-        painter.drawRoundedRect(0, 0, width, height - 4, 15, 15)
+        painter.setBrush(ink(color))
+        radius = round(15 * theme.radius)
+        painter.drawRoundedRect(0, 0, width, height - 4, radius, radius)
         painter.setFont(self.small)
         if entry.color:
             painter.setPen(Qt.NoPen)
@@ -173,12 +175,12 @@ class StudyDelegate(QStyledItemDelegate):
         else:
             glyph = {"Bookmark": "bookmark", "Outline": "spread", "Note": "note"}[entry.kind]
             icon(glyph, PRIMARY).paint(painter, QRect(9, 9, 15, 15))
-        painter.setPen(QColor(MUTED))
+        painter.setPen(ink(MUTED))
         caption = entry.kind if entry.kind == "Bookmark" else f"{entry.kind}   ·   Page {entry.page + 1}"
         painter.drawText(30, 21, caption)
         painter.setFont(self.font)
         for rect, text, color, wrap in self._lines(entry, width):
-            painter.setPen(QColor(color))
+            painter.setPen(ink(color))
             painter.drawText(rect, wrap, text)
         painter.restore()
 
@@ -188,7 +190,7 @@ class StudyPanel(QWidget):
         super().__init__(parent)
         self.viewer = viewer
         self.color = None
-        self.setStyleSheet(FORM + """
+        style(self, FORM + """
             QPushButton { padding: 8px; }
             QPushButton#Filter { padding: 0; font-size: 12px; font-weight: 500; }
             QPushButton:checked { background: #574175; }
@@ -203,7 +205,7 @@ class StudyPanel(QWidget):
         layout.addLayout(search)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search study items")
-        self.search.addAction(icon("find"), QLineEdit.LeadingPosition)
+        add_search_icon(self.search)
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         search.addWidget(self.search)
@@ -243,7 +245,7 @@ class StudyPanel(QWidget):
         layout.addWidget(self.empty, 1)
         self.edit_btn = button("Add note to highlight", self.edit_selected, "note")
         self.edit_btn.setObjectName("NoteAction")
-        self.edit_btn.setStyleSheet("QPushButton#NoteAction { background: #583e79; color: #f2e4ff; }"
+        style(self.edit_btn, "QPushButton#NoteAction { background: #583e79; color: #f2e4ff; }"
                                     "QPushButton#NoteAction:hover { background: #715395; }")
         layout.addWidget(self.edit_btn)
         self.edit_btn.hide()
@@ -350,7 +352,10 @@ class StudyPanel(QWidget):
         if index in (2, 3):
             self.color = None
         self.colors.setVisible(bool(self.palette_colors) and index in (0, 1))
-        self.colors.setIcon(icon("swatch", self.color) if self.color else icon("sliders"))
+        if self.color:
+            set_glyph(self.colors, "swatch", self.color)
+        else:
+            set_glyph(self.colors, "sliders")
         term = self.search.text().casefold().strip()
         selected = self.list.currentItem()
         previous = selected.data(Qt.UserRole) if selected else None

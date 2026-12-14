@@ -1,5 +1,6 @@
 """Fullscreen, single-page presentation of the current document."""
 
+from appearance import style
 from PySide6.QtCore import Qt, QRect, QSize, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton
@@ -24,7 +25,7 @@ class Presentation(QDialog):
 
         self.controls = QFrame(self)
         self.controls.setObjectName("Slides")
-        self.controls.setStyleSheet("""
+        style(self.controls, """
             QFrame#Slides { background: #282133; border: 1px solid #594c6c; border-radius: 24px; }
             QLabel, QPushButton { color: #efe6fb; font-size: 14px; padding: 9px 14px; }
             QPushButton { background: #463757; border: none; border-radius: 17px; }

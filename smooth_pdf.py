@@ -18,6 +18,7 @@ from text_editor import (
     sample_background_color, build_edit_font
 )
 from newui import FloatingBottomHud, darken_page
+from appearance import ink, theme
 
 
 class SmoothPdfViewer(QAbstractScrollArea):
@@ -509,7 +510,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
             selected = self._selection_range(page)
             if selected and selected[0] < selected[1]:
                 for box in self.page_text(page).rectangles(*selected):
-                    color = QColor(149, 101, 231, 112)
+                    color = ink("#9565e7", 112)
                     if self.current_tool == ToolType.HIGHLIGHTER:
                         color = QColor(self.current_color)
                         color.setAlpha(120)
@@ -654,11 +655,15 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
     def _position_hud(self):
         vp = self.viewport()
+        controls = theme["controls"]
+        self.hud.setVisible(controls != "Hidden")
+        if controls == "Hidden":
+            return
         self.hud.fit_viewport(vp.width())
         self.hud.adjustSize()
         x = max(8, (vp.width() - self.hud.width()) // 2)
         y = max(8, vp.height() - self.hud.height() - 16)
-        self.hud.move(x, y)
+        self.hud.move(x, 16 if controls == "Top" else y)
         self.hud.raise_()
 
     def draw_page(self, p, i, rect, image, *, presenting=False):
@@ -706,8 +711,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
         if (not presenting and self.current_tool == ToolType.TEXT_EDIT
                 and self._hover_span is not None and self._hover_span.page_index == i):
             hr = self._text_rect(i, self._hover_span.bbox, rect).adjusted(-2, -1, 2, 1)
-            p.setPen(QPen(QColor("#8550d0"), 1.2, Qt.PenStyle.DashLine))
-            p.setBrush(QColor(142, 84, 218, 28))
+            p.setPen(QPen(ink("#8550d0"), 1.2, Qt.PenStyle.DashLine))
+            p.setBrush(ink("#8e54da", 28))
             p.drawRoundedRect(hr, 3, 3)
 
         for stroke in self.ann_manager.pages_annotations.get(i, []):
@@ -719,7 +724,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
     def paintEvent(self, event):
         p = QPainter(self.viewport())
         viewport = self.viewport().rect()
-        p.fillRect(viewport, QColor("#100e15"))
+        canvas = theme["canvas"]
+        background = theme.color("#100e15") if canvas == "Theme" else ("#353538" if canvas == "Gray" else "#000000")
+        p.fillRect(viewport, QColor(background))
         visible = set()
         vy = self.verticalScrollBar().value()
         start = bisect_left(self._row_bottoms, vy) * self.columns

@@ -2,12 +2,13 @@
 import os
 from pathlib import Path
 
+from appearance import ink, style, theme
 from PySide6.QtCore import (
     QDir, QFileInfo, QModelIndex, QSettings, QSize, QSortFilterProxyModel,
     QStandardPaths, QStorageInfo, Qt, QTimer,
 )
 from PySide6.QtGui import (
-    QColor, QFont, QPainter, QPixmap, QShortcut, QStandardItem, QStandardItemModel,
+    QFont, QPainter, QPixmap, QShortcut, QStandardItem, QStandardItemModel,
 )
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from homepage import FilenameLabel, _fmt_size
-from ui_icons import icon
+from ui_icons import add_search_icon, icon
 from material import FORM, PRIMARY, TEXT, MUTED
 
 
@@ -48,9 +49,9 @@ class FileRow(QStyledItemDelegate):
         r = option.rect.adjusted(4, 2, -4, -2)
         if option.state & (QStyle.State_Selected | QStyle.State_MouseOver):
             painter.setRenderHint(QPainter.Antialiasing)
-            painter.setBrush(QColor("#513a71" if option.state & QStyle.State_Selected else "#342d43"))
+            painter.setBrush(ink("#513a71" if option.state & QStyle.State_Selected else "#342d43"))
             painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(r, 16, 16)
+            painter.drawRoundedRect(r, 16 * theme.radius, 16 * theme.radius)
         folder = info.isDir()
         symbol = icon("folder", PRIMARY) if folder else icon("text", "#ffb4ce")
         symbol.paint(painter, r.x() + 10, r.center().y() - 10, 21, 21)
@@ -59,13 +60,13 @@ class FileRow(QStyledItemDelegate):
         font.setPixelSize(14)
         font.setWeight(QFont.Medium)
         painter.setFont(font)
-        painter.setPen(QColor(TEXT))
+        painter.setPen(ink(TEXT))
         name = painter.fontMetrics().elidedText(info.fileName(), Qt.ElideMiddle, r.width())
         painter.drawText(r.adjusted(0, 0, 0, -16), Qt.AlignVCenter, name)
         font.setPixelSize(12)
         font.setWeight(QFont.Normal)
         painter.setFont(font)
-        painter.setPen(QColor(MUTED))
+        painter.setPen(ink(MUTED))
         detail = info.lastModified().toString("dd MMM yyyy") if model.folder else info.absolutePath()
         if not folder:
             detail = f"{_fmt_size(info.size())}   ·   {detail}"
@@ -86,7 +87,7 @@ class PdfPicker(QDialog):
         self.multiple = multiple
         self.history = []
         self.position = -1
-        self.setStyleSheet(FORM + """
+        style(self, FORM + """
             QDialog { background: #151219; }
             QLabel#Muted { color: #cbc0d7; font-size: 13px; }
             QFrame#Preview { background: #272131; border-radius: 24px; }
@@ -111,7 +112,7 @@ class PdfPicker(QDialog):
         self.search.setObjectName("Search")
         self.search.setFixedHeight(40)
         self.search.setPlaceholderText("Search this folder")
-        self.search.addAction(icon("find"), QLineEdit.LeadingPosition)
+        add_search_icon(self.search)
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(245)
         top.addWidget(self.search)

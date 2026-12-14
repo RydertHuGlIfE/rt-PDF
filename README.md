@@ -164,16 +164,3 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python main.py
 ```
-
-### Logo and release builds
-
-Put **logo.png** or **logo.ico** alongside `install.sh` in the repository root. PNG takes priority. If neither exists the built-in icon is used. Run `./logo.sh` to preview the 256 × 256 desktop icon at `dist/rt-pdf.png`. The installer runs this automatically. It preserves transparency and fits the image without stretching it.
-
-Build the release on Linux with Bash, GNU tar, gzip and coreutils. The script packages the current application files, install scripts, selected logo, license, README and dependency list. Personal PDFs, virtual environments and caches stay out of the archive.
-
-```bash
-./release.sh v1.0.0
-(cd dist && sha256sum -c rt-PDF-v1.0.0.tar.gz.sha256)
-```
-
-Upload the `.tar.gz` and `.sha256` files from `dist/` to a GitHub release. To publish directly, first commit and push the version you want to release, sign in with the GitHub CLI, then run `./release.sh v1.0.0 --publish`. This builds both files and creates the release targeting your current commit.

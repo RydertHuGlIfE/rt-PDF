@@ -1,14 +1,17 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QSettings, QPoint, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from annotation import ToolType
+from appearance import DEFAULTS, OPTIONS, theme
 from homepage import HomePage
 from main import PDFReader, ViewerPage
 from material import WaveSlider
@@ -28,6 +31,137 @@ class WorkspaceTest(unittest.TestCase):
         self.window.show()
         self.app.processEvents()
         self.addCleanup(self.window.close)
+
+    def test_settings_on_home_and_tool_esc_does_not_switch_tabs(self):
+        window = self.window
+        self.assertIsNone(window.settings_panel)
+        self.assertTrue(window.btn_settings.isVisible())
+        window.resize(630, 490)
+        QTest.keyClick(window, Qt.Key_Comma, Qt.ControlModifier)
+        panel = window.settings_panel
+        self.assertTrue(panel.isVisible())
+        window.resize(610, 480)
+        self.app.processEvents()
+        self.assertTrue(window.rect().contains(panel.geometry()))
+        self.assertGreater(panel.stack.currentWidget().verticalScrollBar().maximum(), 0)
+        QTest.mouseClick(panel, Qt.LeftButton, pos=QPoint(16, 30))
+        self.assertTrue(panel.isVisible())
+        QTest.mouseClick(window.btn_settings, Qt.LeftButton)
+        self.assertFalse(panel.isVisible())
+        window.open_tool("split")
+        tool = window.pages.currentWidget()
+        window.btn_settings.click()
+        QTest.keyClick(panel, Qt.Key_Escape)
+        self.assertFalse(panel.isVisible())
+        self.assertIs(window.pages.currentWidget(), tool)
+        window.btn_settings.click()
+        QTest.mouseClick(tool, Qt.LeftButton, pos=QPoint(4, 10))
+        self.assertFalse(panel.isVisible())
+        self.assertFalse(window.btn_settings.isChecked())
+
+    def test_custom_accent_reaches_hidden_tabs_and_checks_invalid_settings(self):
+        self.addCleanup(theme.reset)
+        window = self.window
+        home = window.pages.currentWidget()
+        window.open_tool("stamp")
+        window.btn_settings.click()
+        panel = window.settings_panel
+        with patch("preferences.QColorDialog.getColor", return_value=QColor("#318542")):
+            panel.custom.click()
+        self.assertEqual(theme["custom"], "#318542")
+        self.assertEqual(theme["accent"], "Custom")
+        self.assertTrue(QColor(theme.primary).isValid())
+        self.assertGreater(QColor(theme.primary).lightnessF(), .7)
+        window.tabbar.setCurrentIndex(window.pages.indexOf(home))
+        self.app.processEvents()
+        self.assertIn(theme.primary, home.styleSheet())
+        self.assertFalse(panel.isVisible())
+        # Guard against unusable transparency or malformed accent settings.
+        settings = QSettings("rt-PDF", "rt-PDF")
+        settings.setValue("appearance/window", 200)
+        settings.setValue("appearance/custom", "invalid")
+        theme.load()
+        self.assertEqual(theme["window"], 0)
+        self.assertEqual(theme["custom"], DEFAULTS["custom"])
+
+    def test_wayland_transparency_on_start_drag_resize_and_reset(self):
+        self.addCleanup(theme.reset)
+        theme.change(window=25)
+        # Exercise the Wayland path on the offscreen Qt raster backend.
+        with patch.object(QApplication, "platformName", return_value="wayland"), \
+                patch.object(PDFReader, "setWindowOpacity") as native:
+            window = PDFReader()
+            self.addCleanup(window.close)
+            window.show()
+            self.app.processEvents()
+
+            def alpha():
+                return window.grab().toImage().pixelColor(12, 12).alpha()
+
+            self.assertEqual(alpha(), 191)
+            window.btn_settings.click()
+            panel = window.settings_panel
+            panel.reveal.setCurrentTime(panel.reveal.duration())
+            slider = panel.sliders["window"][0]
+            QTest.mousePress(slider, Qt.LeftButton, pos=QPoint(6, 10))
+            QTest.mouseMove(slider, QPoint(slider.width() - 6, 10))
+            self.assertEqual(alpha(), 153)
+            QTest.mouseRelease(slider, Qt.LeftButton, pos=QPoint(slider.width() - 6, 10))
+            self.assertEqual(theme["window"], 40)
+            window.resize(960, 680)
+            self.app.processEvents()
+            self.assertEqual(window._opacity_layer.geometry(), window.rect())
+            self.assertEqual(window.childAt(slider.mapTo(window, slider.rect().center())), slider)
+            panel.reset.click()
+            self.assertTrue(window._opacity_layer.isHidden())
+            self.assertEqual(alpha(), 255)
+            native.assert_not_called()
+
+    def test_xcb_uses_native_window_opacity(self):
+        with patch.object(QApplication, "platformName", return_value="xcb"), \
+                patch.object(PDFReader, "setWindowOpacity") as native:
+            window = PDFReader()
+            self.addCleanup(window.close)
+            window.set_window_transparency(25)
+            native.assert_called_with(.75)
+            self.assertIsNone(window._opacity_layer)
+
+    def test_appearance_persistence_reset_and_undo(self):
+        self.addCleanup(theme.reset)
+        window = self.window
+        window.btn_settings.click()
+        panel = window.settings_panel
+        panel.swatches["Red"].click()
+        self.assertIn(theme.primary, window.pages.currentWidget().styleSheet())
+        panel.sliders["window"][0].setValue(25)
+        self.assertEqual(theme["window"], 25)
+        for key, group in panel.groups.items():
+            group.button(2).click()
+            self.assertEqual(theme[key], OPTIONS[key][2])
+        for key, switch in panel.switches.items():
+            switch.click()
+            self.assertEqual(theme[key], not DEFAULTS[key])
+        self.assertTrue(window.pages.currentWidget().art.isHidden())
+        self.assertEqual(theme.duration(240), 0)
+        chosen = theme.values.copy()
+        settings = QSettings("rt-PDF", "rt-PDF")
+        settings.setValue("verticalTabs", True)
+        panel.reset.click()
+        self.assertEqual(theme.values, DEFAULTS)
+        self.assertTrue(settings.value("verticalTabs", type=bool))
+        panel.reset.click()
+        self.assertEqual(theme.values, chosen)
+        # Re-read from disk after clearing only the in-memory appearance.
+        theme._apply(DEFAULTS.copy())
+        theme.load()
+        self.assertEqual(theme.values, chosen)
+        home = window.new_tab()
+        self.assertFalse(panel.isVisible())
+        self.assertTrue(home.btn_tools_tab.isChecked())
+        self.assertTrue(home.art.isHidden())
+        self.assertIn(theme.primary, home.styleSheet())
+        window.btn_settings.click()
+        self.assertEqual(panel.reveal.state(), panel.reveal.State.Stopped)
 
     def test_vertical_tabs_only_expand_or_collapse_on_command(self):
         window = self.window

@@ -1,10 +1,11 @@
 from PySide6.QtCore import Qt, QRect, Signal
-from PySide6.QtGui import QPainter, QColor
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QButtonGroup, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QSpinBox, QVBoxLayout, QWidget,
 )
 from pdf_ops import parse_page_ranges, split_ranges
+from appearance import ink
 from material import ComboField, ShapeButton
 
 
@@ -104,34 +105,34 @@ class VisualSplitBar(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         step = self.width() / self.total_pages
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#443856"))
+        painter.setBrush(ink("#443856"))
         painter.drawRoundedRect(0, 0, self.width(), 26, 4, 4)
         numbered = step >= 23
         for i, (start, end) in enumerate(self.segments):
             left, right = round((start - 1) * step), round(end * step)
             rect = QRect(left, 0, max(1, right - left - 1), 26)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor("#714f9f" if i % 2 == 0 else "#864964"))
+            painter.setBrush(ink("#714f9f" if i % 2 == 0 else "#864964"))
             painter.drawRoundedRect(rect, 4, 4)
             if not numbered:
                 text = f"{start}–{end}" if start != end else str(start)
                 if painter.fontMetrics().horizontalAdvance(text) + 8 <= rect.width():
-                    painter.setPen(QColor("#f5f9ff"))
+                    painter.setPen(ink("#f5f9ff"))
                     painter.drawText(rect, Qt.AlignCenter, text)
         if numbered:
             for index in range(self.total_pages):
                 page = index + 1
                 chosen = any(a <= page <= b for a, b in self.segments)
-                painter.setPen(QColor("#ffffff" if chosen else "#d2c1de"))
+                painter.setPen(ink("#ffffff" if chosen else "#d2c1de"))
                 painter.drawText(QRect(round(index * step), 0, round(step), 26), Qt.AlignCenter, str(page))
         if self.hasFocus():
-            painter.setPen(QColor("#eee2ff"))
+            painter.setPen(ink("#eee2ff"))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(0, 0, self.width() - 1, 26, 4, 4)
         # Match the marker to the page currently shown in the preview.
         width = max(3, round(step) - 2)
         x = min(self.width() - width, round(step * self.current))
-        painter.fillRect(x, 29, width, 3, QColor("#d2b3ff"))
+        painter.fillRect(x, 29, width, 3, ink("#d2b3ff"))
 
 
 def stepper(spin, name):

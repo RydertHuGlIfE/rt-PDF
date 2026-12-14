@@ -17,6 +17,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from annotation import ToolType
+from appearance import theme
 from main import PDFReader
 from organizer import Organizer
 from recovery import directory, restore
@@ -661,6 +662,38 @@ os._exit(0)
         self.assertFalse(self.w.btn_split.isVisible())
         self.key(Qt.Key_1, Qt.AltModifier)
         self.assertIs(self.w.pages.currentWidget(), self.page)
+
+    def test_settings_preserve_active_edit_page_cache_and_ink(self):
+        self.addCleanup(theme.reset)
+        editor = self.edit()
+        editor.edit.setText("Before switching themes")
+        editor.edit.setSelection(7, 9)
+        color = QColor("#a855f7")
+        self.v.set_color(color)
+        editor_color = editor.op.color.name()
+        cached = self.v._cache[0][1]
+        self.key(Qt.Key_Comma, Qt.ControlModifier)
+        panel = self.w.settings_panel
+        self.assertTrue(panel.isVisible())
+        self.assertGreater(self.w.btn_settings.x(), self.w.btn_split.x())
+        panel.swatches["Teal"].click()
+        panel.sliders["floating"][0].setValue(30)
+        self.assertIn("rgba(", self.v.hud.styleSheet())
+        self.assertIn(theme.primary, editor.bar.styleSheet())
+        panel.groups["controls"].button(2).click()
+        self.assertTrue(self.v.hud.isHidden())
+        panel.groups["controls"].button(1).click()
+        self.assertEqual(self.v.hud.y(), 16)
+        self.key(Qt.Key_Escape)
+        self.assertTrue(editor.edit.hasFocus())
+        self.assertEqual(editor.edit.text(), "Before switching themes")
+        self.assertEqual(editor.edit.selectedText(), "switching")
+        self.assertEqual(editor.op.color.name(), editor_color)
+        self.assertEqual(self.v.current_color, color)
+        self.assertIs(cached, self.v._cache[0][1])
+        self.key(Qt.Key_B, Qt.ControlModifier)
+        self.key(Qt.Key_Return)
+        self.assertIn("Before switching themes", self.saved()[0].get_text())
 
     def test_text_cancel_noop_edit_bold_undo_redo_save(self):
         e = self.edit()

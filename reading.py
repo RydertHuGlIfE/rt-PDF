@@ -5,12 +5,13 @@ from typing import Sequence
 import re
 from time import monotonic
 
+from appearance import style
 from PySide6.QtCore import Qt, QTimer, QRectF
 from PySide6.QtGui import QFontMetricsF, QTransform, QShortcut
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton
 
 from text_editor import build_edit_font
-from ui_icons import icon
+from ui_icons import add_search_icon
 
 
 @dataclass
@@ -169,7 +170,7 @@ class FindBar(QFrame):
         super().__init__()
         self.viewer = viewer
         self.setObjectName("FindBar")
-        self.setStyleSheet("""
+        style(self, """
             #FindBar { background: #1d1923; }
             QLineEdit { color: #f2ebfc; background: #322a40; border: 1px solid transparent;
                         border-radius: 19px; padding: 8px 12px; font-size: 14px; }
@@ -186,7 +187,7 @@ class FindBar(QFrame):
         self.input = QLineEdit()
         self.input.setPlaceholderText("Find in PDF")
         self.input.setClearButtonEnabled(True)
-        self.input.addAction(icon("find"), QLineEdit.ActionPosition.LeadingPosition)
+        add_search_icon(self.input)
         layout.addWidget(self.input, 1)
         self.counter = QLabel()
         layout.addWidget(self.counter)

@@ -1,6 +1,7 @@
 """Visual page ordering, rotation and removal, exported as a separate PDF."""
 from pathlib import Path
 
+from appearance import style
 from PySide6.QtCore import Qt, QSize, QRect, QTimer, QSignalBlocker
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QTransform, QShortcut
 from PySide6.QtWidgets import (
@@ -39,7 +40,7 @@ class Organizer(QDialog):
         self.output = None
         self.setWindowTitle("Organize pages")
         self.resize(850, 654)
-        self.setStyleSheet(FORM + """
+        style(self, FORM + """
             QPushButton { padding: 8px 12px; }
             QListWidget { background: #151219; padding: 8px; }
             QListWidget::item { border-radius: 18px; padding: 8px; }

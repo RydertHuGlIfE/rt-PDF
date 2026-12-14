@@ -1,6 +1,7 @@
 import os
 from functools import lru_cache
 
+from appearance import style, theme
 from PySide6.QtCore import QByteArray, QRectF, Qt, QSettings, Signal, QSize, QTimer
 from PySide6.QtGui import QFont, QPainter, QPixmap
 from PySide6.QtPdf import QPdfDocument
@@ -12,7 +13,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy
 )
 
-from ui_icons import brand_icon, icon
+from ui_icons import add_search_icon, brand_icon, icon, set_glyph
 from toolkit import FilenameLabel, TOOLS
 
 from material import SURFACE, CONTAINER, HIGH, PRIMARY, TEXT, MUTED, PEACH, PINK, ShapeButton
@@ -57,8 +58,13 @@ class HeaderArt(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.svg = QSvgRenderer(QByteArray(_PAPERS), self)
+        self.svg = QSvgRenderer(self)
+        self.recolor()
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def recolor(self):
+        self.svg.load(QByteArray(theme.sheet(_PAPERS.decode()).encode()))
+        self.update()
 
     def paintEvent(self, event):
         size = self.svg.defaultSize().scaled(self.size(), Qt.KeepAspectRatio)
@@ -106,33 +112,37 @@ class RecentFileRow(QFrame):
         self.path = path
         self.modified = stat.st_mtime_ns
         self.setCursor(Qt.PointingHandCursor)
-        self.setStyleSheet("""
+        style(self, """
             RecentFileRow { background: transparent; border: none; }
             QLabel { background: transparent; color: #c7bbd5; font-size: 13px; }
             QPushButton { background: #383143; border: none; border-radius: 16px; }
             QPushButton:hover, QPushButton:focus { background: #623e59; }
         """)
         row = QHBoxLayout(self)
-        row.setContentsMargins(16, 10, 16, 14)
+        compact = theme["compact"]
+        row.setContentsMargins(16, 6 if compact else 10, 16, 10 if compact else 14)
         row.setSpacing(16)
         self.cover = QLabel()
-        self.cover.setFixedSize(56, 56)
-        self.cover.setStyleSheet("background: #3a3249; border-radius: 14px;")
+        side = 44 if compact else 56
+        self.cover.setFixedSize(side, side)
+        style(self.cover, "background: #3a3249; border-radius: 14px;")
         self.cover.setAlignment(Qt.AlignCenter)
         self.cover.setPixmap(icon("document", "#ceb8ed").pixmap(24, 24))
         row.addWidget(self.cover)
+        self.cover.setVisible(theme["covers"])
 
         title = QVBoxLayout()
         title.setSpacing(4)
         title.setAlignment(Qt.AlignVCenter)
         name = FilenameLabel(os.path.basename(path))
-        name.setStyleSheet("color: #f4ecfc; font-size: 15px; font-weight: 500;")
+        style(name, "color: #f4ecfc; font-size: 15px; font-weight: 500;")
         title.addWidget(name)
         folder = os.path.dirname(path)
         home = os.path.expanduser("~")
         if folder == home or folder.startswith(home + os.sep):
             folder = "~" + folder[len(home):]
-        title.addWidget(FilenameLabel(folder))
+        if theme["folders"]:
+            title.addWidget(FilenameLabel(folder))
         row.addLayout(title, 1)
         self.pages = QLabel()
         self.size_label = QLabel(_fmt_size(stat.st_size))
@@ -140,7 +150,8 @@ class RecentFileRow(QFrame):
             label.setFixedWidth(74)
             label.setAlignment(Qt.AlignVCenter | Qt.AlignRight)
             row.addWidget(label)
-        remove = QPushButton(icon("close", MUTED), "")
+        remove = QPushButton()
+        set_glyph(remove, "close", MUTED)
         remove.setFixedSize(32, 32)
         remove.setToolTip("Remove from recent files")
         remove.setAccessibleName("Remove " + os.path.basename(path) + " from recent files")
@@ -163,17 +174,17 @@ class EmptyState(QFrame):
     def __init__(self, title, subtitle, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet("QFrame { background-color: transparent; }")
+        style(self, "QFrame { background-color: transparent; }")
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.setSpacing(8)
 
         t = QLabel(title, self)
-        t.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {TEXT}; background: transparent;")
+        style(t, f"font-size: 14px; font-weight: 700; color: {TEXT}; background: transparent;")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         s = QLabel(subtitle, self)
-        s.setStyleSheet(f"font-size: 12.5px; color: {MUTED}; background: transparent;")
+        style(s, f"font-size: 12.5px; color: {MUTED}; background: transparent;")
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         s.setWordWrap(True)
 
@@ -190,7 +201,7 @@ class HomePage(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.settings = QSettings("rt-PDF", "rt-PDF")
-        self.setStyleSheet(f"""
+        style(self, f"""
             HomePage, QStackedWidget {{ background: {SURFACE}; }}
             QFrame#Hero {{ background: #392b52; border: none; border-radius: 32px; }}
             QPushButton#Clear {{ background: transparent; color: {PRIMARY}; border: none;
@@ -223,14 +234,15 @@ class HomePage(QWidget):
         identity.setSpacing(2)
         identity.setAlignment(Qt.AlignVCenter)
         title = QLabel("rt-PDF")
-        title.setStyleSheet("font-size: 38px; font-weight: 600; color: #f6edff;")
+        style(title, "font-size: 38px; font-weight: 600; color: #f6edff;")
         identity.addWidget(title)
         self.drop_hint = QLabel("Drop a PDF here to open it")
-        self.drop_hint.setStyleSheet("font-size: 14px; color: #daceeb;")
+        style(self.drop_hint, "font-size: 14px; color: #daceeb;")
         identity.addWidget(self.drop_hint)
         header.addLayout(identity)
         self.art = HeaderArt()
         header.addWidget(self.art, 1)
+        self.art.setVisible(theme["art"])
         open_btn = ShapeButton("Open PDF", symbol="open", filled=True, height=56, size=16, padding=24)
         open_btn.setObjectName("Open")
         open_btn.setIconSize(QSize(24, 24))
@@ -261,7 +273,7 @@ class HomePage(QWidget):
         self.search_edit.setMinimumWidth(110)
         self.search_edit.setFixedHeight(44)
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.addAction(icon("find", MUTED), QLineEdit.LeadingPosition)
+        add_search_icon(self.search_edit)
         self.search_edit.textChanged.connect(self.refresh_recent_files)
         nav.addWidget(self.search_edit, 2)
         self.btn_clear_recent = QPushButton("Clear list")
@@ -277,7 +289,7 @@ class HomePage(QWidget):
         self.tab_group.idClicked.connect(self.sections.setCurrentIndex)
 
         self.file_list = RecentFileList()
-        self.file_list.setStyleSheet("""
+        style(self.file_list, """
             QListWidget { background: transparent; border: 0; outline: none; }
             QListWidget::item { background: #26212f; border-radius: 20px; margin-bottom: 4px; }
             QListWidget::item:hover { background: #352e43; }
@@ -295,10 +307,10 @@ class HomePage(QWidget):
         tools_scroll = QScrollArea(self)
         tools_scroll.setWidgetResizable(True)
         tools_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        tools_scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        style(tools_scroll, "QScrollArea { background: transparent; }")
 
         tools_container = QWidget()
-        tools_container.setStyleSheet("QWidget { background: transparent; }")
+        style(tools_container, "QWidget { background: transparent; }")
         tools_grid = QGridLayout(tools_container)
         tools_grid.setContentsMargins(0, 0, 0, 8)
         self.tools_grid = tools_grid
@@ -316,7 +328,7 @@ class HomePage(QWidget):
             card.setMinimumHeight(92)
             self.cards.append(card)
             card.setCursor(Qt.CursorShape.PointingHandCursor)
-            card.setStyleSheet(f"""
+            style(card, f"""
                 QPushButton {{ background: {CONTAINER}; border: 1px solid transparent; border-radius: 22px; }}
                 QPushButton:hover, QPushButton:focus {{ background: #392f4b; border-color: #8465ae; }}
                 QPushButton:pressed {{ background: #473760; border-radius: 14px; }}
@@ -330,8 +342,8 @@ class HomePage(QWidget):
             tones = ((PRIMARY, "#392160", 16), (PEACH, "#553322", 24),
                      (PINK, "#582741", 24), ("#b6d9fa", "#213958", 15))
             fill, ink, radius = tones[idx % 4]
-            mark.setStyleSheet(f"background: {fill}; border-radius: {radius}px;")
-            mark.setPixmap(icon(key, ink).pixmap(24, 24))
+            style(mark, f"background: {fill}; border-radius: {radius}px;")
+            set_glyph(mark, key, ink, size=24)
             mark.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             row.addWidget(mark)
             layout = QVBoxLayout()
@@ -342,7 +354,7 @@ class HomePage(QWidget):
                 label = QLabel(line)
                 label.setWordWrap(True)
                 px = 16 if line == title else 13
-                label.setStyleSheet(f"background: transparent; color: {color}; font-size: {px}px;")
+                style(label, f"background: transparent; color: {color}; font-size: {px}px;")
                 label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 font = label.font()
                 font.setWeight(QFont.Weight.DemiBold if line == title else QFont.Weight.Normal)
@@ -358,12 +370,32 @@ class HomePage(QWidget):
 
         main_layout.addWidget(self.sections, 1)
         self.refresh_recent_files()
-        if not self.recent_files:
-            self.btn_tools_tab.click()
+        self._landing_section()
+        theme.changed.connect(self._appearance_changed)
+
+    def _landing_section(self):
+        tools = theme["home"] == "Tools" or (theme["home"] == "Auto" and not self.recent_files)
+        (self.btn_tools_tab if tools else self.btn_recent_tab).click()
+
+    def _appearance_changed(self, changed):
+        if changed & {"accent", "custom", "surfaces"}:
+            self.art.recolor()
+            self.logo.setPixmap(brand_icon().pixmap(54, 54))
+        if "art" in changed:
+            self.art.setVisible(theme["art"])
+            self.hero.setFixedHeight(self._header_height())
+        if changed & {"compact", "covers", "folders"}:
+            self.refresh_recent_files()
+        if "home" in changed:
+            self._landing_section()
+
+    def _header_height(self):
+        if not theme["art"]:
+            return 94
+        return 112 if self.height() < 600 else 144
 
     def resizeEvent(self, event):
-        short = self.height() < 600
-        self.hero.setFixedHeight(112 if short else 144)
+        self.hero.setFixedHeight(self._header_height())
         self.logo.setVisible(self.width() >= 570)
         self.drop_hint.setVisible(self.width() >= 478)
         compact = self.width() < 620
@@ -389,7 +421,7 @@ class HomePage(QWidget):
         super().hideEvent(event)
 
     def _next_preview(self):
-        if self.preview_index >= self.file_list.count():
+        if not theme["covers"] or self.preview_index >= self.file_list.count():
             self.preview_timer.stop()
             return
         item = self.file_list.item(self.preview_index)
@@ -433,7 +465,7 @@ class HomePage(QWidget):
             row.removeClicked.connect(self.remove_recent_file)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, path)
-            item.setSizeHint(QSize(0, 80))
+            item.setSizeHint(QSize(0, 60 if theme["compact"] else 80))
             item.setData(Qt.AccessibleTextRole, os.path.basename(path))
             self.file_list.addItem(item)
             self.file_list.setItemWidget(item, row)

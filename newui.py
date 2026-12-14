@@ -1,7 +1,8 @@
 import math
 
-from PySide6.QtCore import Qt, QEvent, QPoint, QPointF, QRectF, QSize, Signal, QSettings, QModelIndex, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from appearance import ink, style, theme
+from PySide6.QtCore import Qt, QEvent, QPoint, QRectF, QSize, Signal, QSettings, QModelIndex, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QColorDialog, QFrame, QGridLayout, QSizePolicy,
     QDialog, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout,
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from annotation import ToolType
-from ui_icons import icon
+from ui_icons import icon, set_glyph
 from material import FORM, PRIMARY, ON_PRIMARY, ShapeButton, WaveSlider
 
 
@@ -23,85 +24,6 @@ def darken_page(painter, rect):
     painter.restore()
 
 
-def draw_vector_icon(kind: str, color: str = "#e5e5ea", size: int = 20) -> QIcon:
-    """Crisp programmatic HiDPI vector icons without external asset dependencies."""
-    if kind == "hand":
-        return icon("pointer", color)
-    dpr = 2
-    pm = QPixmap(size * dpr, size * dpr)
-    pm.setDevicePixelRatio(dpr)
-    pm.fill(Qt.GlobalColor.transparent)
-
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    pen = QPen(
-        QColor(color), 1.7, Qt.PenStyle.SolidLine,
-        Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin,
-    )
-    p.setPen(pen)
-
-    if kind == "text_edit":
-        p.drawLine(QPointF(5.5, 5.5), QPointF(14.5, 5.5))
-        p.drawLine(QPointF(10, 5.5), QPointF(10, 15))
-        p.drawLine(QPointF(7.5, 15), QPointF(12.5, 15))
-        p.drawRoundedRect(QRectF(2.5, 2.5, 15, 15), 2, 2)
-    elif kind == "text_add":
-        p.drawLine(QPointF(3.5, 6), QPointF(11.5, 6))
-        p.drawLine(QPointF(7.5, 6), QPointF(7.5, 15.5))
-        p.drawLine(QPointF(14.5, 11), QPointF(14.5, 17))
-        p.drawLine(QPointF(11.5, 14), QPointF(17.5, 14))
-    elif kind == "pen":
-        path = QPainterPath()
-        path.moveTo(4, 16)
-        path.lineTo(5.8, 11.2)
-        path.lineTo(14.2, 2.8)
-        path.lineTo(17.2, 5.8)
-        path.lineTo(8.8, 14.2)
-        path.closeSubpath()
-        p.drawPath(path)
-    elif kind == "highlighter":
-        p.drawRect(QRectF(4, 14.5, 12, 2.8))
-        p.drawLine(QPointF(7, 14.5), QPointF(13, 4))
-        p.drawLine(QPointF(13, 4), QPointF(16.2, 6))
-        p.drawLine(QPointF(16.2, 6), QPointF(10.2, 14.5))
-    elif kind == "eraser":
-        # Angled pink/rubber-style eraser block with sleeve divider & ground line
-        sleeve = QPainterPath()
-        sleeve.moveTo(7.4, 8.7)
-        sleeve.lineTo(11.2, 4.3)
-        sleeve.lineTo(17.0, 9.3)
-        sleeve.lineTo(13.2, 13.7)
-        sleeve.closeSubpath()
-        c_fill = QColor(color)
-        c_fill.setAlpha(65)
-        p.fillPath(sleeve, c_fill)
-
-        body = QPainterPath()
-        body.moveTo(3.5, 13.2)
-        body.lineTo(11.2, 4.3)
-        body.lineTo(17.0, 9.3)
-        body.lineTo(9.9, 17.3)
-        body.lineTo(5.3, 17.3)
-        body.lineTo(3.3, 15.4)
-        body.closeSubpath()
-        p.drawPath(body)
-        p.drawLine(QPointF(7.4, 8.7), QPointF(13.2, 13.7))
-        p.drawLine(QPointF(10.6, 17.3), QPointF(17.5, 17.3))
-    elif kind == "rect":
-        p.drawRoundedRect(QRectF(3.5, 4.5, 13, 11), 1.5, 1.5)
-    elif kind == "undo":
-        p.drawArc(QRectF(5, 6, 11, 10), 0, 180 * 16)
-        p.drawLine(QPointF(5, 11), QPointF(2.5, 8.5))
-        p.drawLine(QPointF(5, 11), QPointF(7.5, 8.5))
-    elif kind == "redo":
-        p.drawArc(QRectF(4, 6, 11, 10), 0, 180 * 16)
-        p.drawLine(QPointF(15, 11), QPointF(12.5, 8.5))
-        p.drawLine(QPointF(15, 11), QPointF(17.5, 8.5))
-
-    p.end()
-    return QIcon(pm)
-
-
 class MarkupPalette(QFrame):
     toolSelected = Signal(object)
     popoverRequested = Signal(object)
@@ -110,7 +32,7 @@ class MarkupPalette(QFrame):
         self.group = QButtonGroup(self)
         self.buttons = {}
         tools = (
-            (ToolType.HAND, "hand", "Select text or pan blank space (Esc) · Middle-drag to pan"),
+            (ToolType.HAND, "pointer", "Select text or pan blank space (Esc) · Middle-drag to pan"),
             (ToolType.TEXT_EDIT, "text_edit", "Edit PDF Text (T)"),
             (ToolType.TEXT_ADD, "text_add", "Add Text"),
             (ToolType.PEN, "pen", "Pen (P)"),
@@ -131,12 +53,7 @@ class MarkupPalette(QFrame):
             btn.setFixedSize(size, size)
             color = {ToolType.PEN: "#ff9d93", ToolType.HIGHLIGHTER: "#ffdb6e",
                      ToolType.ERASER: "#efb8df"}.get(t, "#e6edf8")
-            glyph = draw_vector_icon(icon_name, color)
-            if isinstance(btn, ShapeButton):
-                glyph = QIcon(glyph)
-                glyph.addPixmap(draw_vector_icon(icon_name, ON_PRIMARY).pixmap(42, 42),
-                                QIcon.Normal, QIcon.On)
-            btn.setIcon(glyph)
+            set_glyph(btn, icon_name, color, isinstance(btn, ShapeButton))
             btn.setAccessibleName("Select and pan" if t == ToolType.HAND else tip.split(" (")[0])
             btn.setIconSize(QSize(20, 20))
             btn.setToolTip(tip)
@@ -166,9 +83,10 @@ class RadialToolbar(MarkupPalette):
         super().__init__(parent)
         self.setFixedSize(168, 168)
         self.setMask(QRegion(self.rect(), QRegion.Ellipse))
-        self.setStyleSheet("QPushButton { background: transparent; border: none; }")
+        style(self, "QPushButton { background: transparent; border: none; }")
         self.build_buttons(34)
-        self.btn_props = QPushButton(icon("sliders", ON_PRIMARY), "", self)
+        self.btn_props = QPushButton(self)
+        set_glyph(self.btn_props, "sliders", ON_PRIMARY)
         self.btn_props.setIconSize(QSize(22, 22))
         self.btn_props.setFixedSize(52, 52)
         self.btn_props.setMask(QRegion(self.btn_props.rect(), QRegion.Ellipse))
@@ -220,7 +138,7 @@ class RadialToolbar(MarkupPalette):
             center = QPoint(round(84 + 55 * math.sin(angle)), round(84 - 55 * math.cos(angle)))
             icon_center = center - bounds.topLeft()
             btn.setIconSize(QSize(21, 21))
-            btn.setStyleSheet(f"padding-left: {max(0, 2 * icon_center.x() - bounds.width())}px;"
+            style(btn, f"padding-left: {max(0, 2 * icon_center.x() - bounds.width())}px;"
                               f"padding-right: {max(0, bounds.width() - 2 * icon_center.x())}px;"
                               f"padding-top: {max(0, 2 * icon_center.y() - bounds.height())}px;"
                               f"padding-bottom: {max(0, bounds.height() - 2 * icon_center.y())}px;")
@@ -229,24 +147,24 @@ class RadialToolbar(MarkupPalette):
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(QColor("#77638d"), 1))
-            p.setBrush(QColor("#201928"))
+            p.setPen(QPen(ink("#77638d"), 1))
+            p.setBrush(ink("#201928"))
             p.drawEllipse(QRectF(1, 1, 166, 166))
             for tool, sector in self.sectors.items():
                 button = self.buttons[tool]
                 active = button.isChecked()
-                tone = QColor("#7753af" if active else "#3b314d")
+                tone = ink("#7753af" if active else "#3b314d")
                 if button.underMouse() or button.hasFocus():
                     tone = tone.lighter(133)
                 p.setBrush(tone)
-                p.setPen(QPen(QColor("#1f1829"), 2))
+                p.setPen(QPen(ink("#1f1829"), 2))
                 p.drawPath(sector)
                 if active:
-                    p.setPen(QPen(QColor("#eddcff"), 3.0, Qt.SolidLine, Qt.RoundCap))
+                    p.setPen(QPen(ink("#eddcff"), 3.0, Qt.SolidLine, Qt.RoundCap))
                     step = 360 / len(self.sectors)
                     angle = 90 - list(self.sectors).index(tool) * step
                     p.drawArc(QRectF(5, 5, 158, 158), round((angle - step * .34) * 16), round(step * .68 * 16))
-            p.setBrush(QColor("#eddcff" if self.btn_props.underMouse() else PRIMARY))
+            p.setBrush(ink("#eddcff" if self.btn_props.underMouse() else PRIMARY))
             p.setPen(Qt.NoPen)
             p.drawEllipse(QRectF(59, 59, 50, 50))
 
@@ -360,7 +278,7 @@ class WheelEditor(QDialog):
     def __init__(self, wheel):
         super().__init__(wheel)
         self.setWindowTitle("Customize radial toolbar")
-        self.setStyleSheet(FORM + """
+        style(self, FORM + """
             QListWidget::item { padding: 6px; }
             QListWidget::indicator { width: 16px; height: 16px; border-radius: 5px;
                 border: 2px solid #9d8fb0; background: #302a3c; }
@@ -433,7 +351,7 @@ class DrawboardToolRail(MarkupPalette):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedWidth(64)
-        self.setStyleSheet("DrawboardToolRail { background: #1d1923; border: none; }")
+        style(self, "DrawboardToolRail { background: #1d1923; border: none; }")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(2)
@@ -455,8 +373,11 @@ class DrawboardToolRail(MarkupPalette):
             ("#3b82f6", 3.5, 1.0, ToolType.PEN, "Blue Pen"),
             ("#eab308", 14.0, 0.5, ToolType.HIGHLIGHTER, "Yellow Highlighter"),
         ]
+        self.presets = []
         for hex_c, width, op, tool, tip in presets:
             dot = QPushButton(self)
+            self.presets.append(dot)
+            dot.setVisible(theme["presets"])
             dot.setFixedSize(28, 28)
             dot.setAccessibleName(tip)
             dot.setToolTip(tip)
@@ -488,7 +409,7 @@ class DrawboardToolRail(MarkupPalette):
         ]:
             b = ShapeButton(edge="top" if kind == "undo" else "bottom", height=42, padding=0)
             b.setFixedWidth(46)
-            b.setIcon(draw_vector_icon(kind))
+            set_glyph(b, kind)
             b.setIconSize(QSize(20, 20))
             b.setToolTip(tip)
             b.setAccessibleName(tip)
@@ -516,8 +437,8 @@ class ToolPopover(QFrame):
         self.setFixedWidth(240)
         self.current_color = QColor("#ef4444")
 
-        self.setStyleSheet("""
-            ToolPopover { background: #30283e; border: 1px solid #67597c; border-radius: 26px; }
+        style(self, """
+            ToolPopover { background: @glass#30283e; border: 1px solid #67597c; border-radius: 26px; }
             QLabel { color: #f3e8ff; font-size: 14px; font-weight: 500; background: transparent; }
         """)
 
@@ -528,7 +449,7 @@ class ToolPopover(QFrame):
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("Thickness"))
         self.lbl_w = QLabel("3 pt")
-        self.lbl_w.setStyleSheet("color: #d4b8ff;")
+        style(self.lbl_w, "color: #d4b8ff;")
         row1.addStretch()
         row1.addWidget(self.lbl_w)
         lay.addLayout(row1)
@@ -543,7 +464,7 @@ class ToolPopover(QFrame):
         row2 = QHBoxLayout()
         row2.addWidget(QLabel("Opacity"))
         self.lbl_op = QLabel("100%")
-        self.lbl_op.setStyleSheet("color: #d4b8ff;")
+        style(self.lbl_op, "color: #d4b8ff;")
         row2.addStretch()
         row2.addWidget(self.lbl_op)
         lay.addLayout(row2)
@@ -572,9 +493,10 @@ class ToolPopover(QFrame):
         custom = ShapeButton("Custom color…", height=38, filled=True)
         custom.clicked.connect(self._pick_custom)
         lay.addWidget(custom)
-        self.customize = QPushButton(icon("radial"), " Customize wheel…")
+        self.customize = QPushButton(" Customize wheel…")
+        set_glyph(self.customize, "radial")
         self.customize.setCursor(Qt.PointingHandCursor)
-        self.customize.setStyleSheet("""
+        style(self.customize, """
             QPushButton { color: #efe2ff; background: #483a5a; border-radius: 17px; padding: 9px; }
             QPushButton:hover, QPushButton:focus { background: #594871; }
         """)
@@ -642,8 +564,8 @@ class FloatingBottomHud(QFrame):
         self.setFixedHeight(52)
         self.total_pages = 0
         self.current_page = 0
-        self.setStyleSheet("""
-            FloatingBottomHud { background: #251e31; border-radius: 26px; border: 1px solid #655575; }
+        style(self, """
+            FloatingBottomHud { background: @glass#251e31; border-radius: 26px; border: 1px solid #655575; }
             QPushButton { background: #423651; color: #f5edff; border: none;
                 border-radius: 17px; font-size: 20px; font-weight: 500; }
             QPushButton:hover, QPushButton:focus { background: #5e4b79; }
@@ -659,7 +581,8 @@ class FloatingBottomHud(QFrame):
         lay.setSpacing(5)
 
         self.columns = 1
-        self.btn_prev = QPushButton(icon("left"), "")
+        self.btn_prev = QPushButton()
+        set_glyph(self.btn_prev, "left")
         self.btn_prev.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_prev.clicked.connect(self.prevPageRequested.emit)
         lay.addWidget(self.btn_prev)
@@ -678,14 +601,15 @@ class FloatingBottomHud(QFrame):
         self.lbl_total = QLabel("/ 0")
         lay.addWidget(self.lbl_total)
 
-        self.btn_next = QPushButton(icon("right"), "")
+        self.btn_next = QPushButton()
+        set_glyph(self.btn_next, "right")
         self.btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_next.clicked.connect(self.nextPageRequested.emit)
         lay.addWidget(self.btn_next)
 
         self.divider = QFrame()
         self.divider.setFixedSize(1, 20)
-        self.divider.setStyleSheet("background: #655575;")
+        style(self.divider, "background: #655575;")
         lay.addWidget(self.divider)
 
         btn_zout = QPushButton("−")
@@ -694,7 +618,7 @@ class FloatingBottomHud(QFrame):
         lay.addWidget(btn_zout)
 
         self.lbl_zoom = QLabel("100%")
-        self.lbl_zoom.setStyleSheet("color: #f4ebfc; min-width: 44px;")
+        style(self.lbl_zoom, "color: #f4ebfc; min-width: 44px;")
         self.lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.lbl_zoom)
 
@@ -704,7 +628,7 @@ class FloatingBottomHud(QFrame):
         lay.addWidget(btn_zin)
 
         self.fit = ShapeButton("Fit", filled=True, height=36, padding=13)
-        self.fit.setStyleSheet("font-size: 14px; font-weight: 600;")
+        style(self.fit, "font-size: 14px; font-weight: 600;")
         self.fit.setToolTip("Fit to width (Ctrl+0)")
         self.fit.clicked.connect(self.fitWidthRequested.emit)
         lay.addWidget(self.fit)
@@ -728,7 +652,7 @@ class FloatingBottomHud(QFrame):
         self.layout().setSpacing(2 if tight else 5)
         for btn in self.controls:
             btn.setFixedWidth(28 if tight else 34)
-            btn.setStyleSheet("QPushButton { border-radius: 14px; }" if tight else "")
+            style(btn, "QPushButton { border-radius: 14px; }" if tight else "")
         self.fit.padding = 8 if tight else 13
         self.fit.updateGeometry()
 

@@ -1,7 +1,9 @@
 """Dark Material surfaces and controls shared by the desktop reader."""
 from PySide6.QtCore import Qt, QRectF, QSize, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QIcon
-from PySide6.QtWidgets import QComboBox, QListView, QProxyStyle, QPushButton, QSlider, QStyle
+from PySide6.QtWidgets import QComboBox, QListView, QProxyStyle, QPushButton, QSlider, QStyle, QWidget
+
+from appearance import ink, theme
 
 SURFACE = "#151219"
 LOW = "#1d1923"
@@ -16,6 +18,34 @@ MUTED = "#cac0d7"
 OUTLINE = "#51475f"
 PEACH = "#ffc1aa"
 PINK = "#ffb4ce"
+
+
+class WindowOpacityLayer(QWidget):
+    """Apply alpha to the dirty region of Qt's translucent backing store."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+        self.mask_color = QColor(0, 0, 0)
+
+    def set_transparency(self, percent):
+        if not percent:
+            self.hide()
+            return
+        self.mask_color.setAlpha(round(255 * (1 - percent / 100)))
+        if self.isHidden():
+            self.setGeometry(self.parentWidget().rect())
+            self.raise_()
+            self.show()
+        self.update()
+
+    def paintEvent(self, event):
+        # This child paints last. Scale the existing pixels in place, without
+        # taking screenshots or rendering the PDF into a second full-size image.
+        with QPainter(self) as painter:
+            painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            painter.fillRect(event.rect(), self.mask_color)
 
 
 class ReaderStyle(QProxyStyle):
@@ -47,6 +77,11 @@ def setup(app):
     font.setFamilies(["Roboto Flex", "Roboto", "Adwaita Sans", "Noto Sans", "sans-serif"])
     font.setPixelSize(14)
     app.setFont(font)
+    theme.load()
+    apply_palette(app)
+
+
+def apply_palette(app):
     palette = app.palette()
     for role, color in (
         (QPalette.Window, SURFACE), (QPalette.WindowText, TEXT),
@@ -55,54 +90,56 @@ def setup(app):
         (QPalette.Text, TEXT), (QPalette.Button, HIGH), (QPalette.ButtonText, TEXT),
         (QPalette.BrightText, "#ffffff"), (QPalette.Highlight, TONAL),
         (QPalette.HighlightedText, TEXT), (QPalette.PlaceholderText, "#b4a9c2"),
-        (QPalette.Link, PRIMARY),
+        (QPalette.Link, PRIMARY), (QPalette.LinkVisited, ON_PRIMARY),
+        (QPalette.Mid, OUTLINE), (QPalette.Midlight, HIGHEST),
     ):
-        palette.setColor(role, QColor(color))
+        palette.setColor(role, ink(color))
     app.setPalette(palette)
 
 
-SCROLL = f"""
-    QScrollBar:vertical {{ width: 8px; background: transparent; margin: 0; }}
-    QScrollBar:horizontal {{ height: 8px; background: transparent; margin: 0; }}
-    QScrollBar::handle {{ background: #655a73; border-radius: 4px; }}
-    QScrollBar::handle:vertical {{ min-height: 28px; }}
-    QScrollBar::handle:horizontal {{ min-width: 28px; }}
-    QScrollBar::handle:hover {{ background: {PRIMARY}; }}
-    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
-    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+# A stable root stylesheet avoids re-polishing every tab on each accent change.
+SCROLL = """
+    QScrollBar:vertical { width: 8px; background: transparent; margin: 0; }
+    QScrollBar:horizontal { height: 8px; background: transparent; margin: 0; }
+    QScrollBar::handle { background: #696571; border-radius: 4px; }
+    QScrollBar::handle:vertical { min-height: 28px; }
+    QScrollBar::handle:horizontal { min-width: 28px; }
+    QScrollBar::handle:hover { background: palette(link); }
+    QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+    QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """
 
-WINDOW = SCROLL + f"""
-    QMainWindow, QStackedWidget, QDialog {{ background: {SURFACE}; color: {TEXT}; }}
-    QToolTip {{ color: {LOW}; background: #ede3fc; padding: 5px 9px; border: none; }}
-    QMenu {{ color: {TEXT}; background: {HIGH}; border: 1px solid {OUTLINE}; padding: 5px; }}
-    QMenu::item {{ padding: 8px 16px; border-radius: 10px; }}
-    QMenu::item:selected {{ background: {TONAL}; }}
-    QStatusBar {{ background: {CONTAINER}; color: {MUTED}; padding: 3px 12px; }}
-    QStatusBar::item {{ border: none; }}
-    QMessageBox QLabel, QDialog QLabel {{ color: {TEXT}; }}
-    QFileDialog, QColorDialog, QMessageBox {{ background: {LOW}; }}
+WINDOW = SCROLL + """
+    QStackedWidget, QDialog { background: palette(window); color: palette(window-text); }
+    QToolTip { color: palette(base); background: #ede3fc; padding: 5px 9px; border: none; }
+    QMenu { color: palette(window-text); background: palette(button); border: 1px solid palette(mid); padding: 5px; }
+    QMenu::item { padding: 8px 16px; border-radius: 10px; }
+    QMenu::item:selected { background: palette(highlight); }
+    QStatusBar { background: palette(alternate-base); color: palette(text); padding: 3px 12px; }
+    QStatusBar::item { border: none; }
+    QMessageBox QLabel, QDialog QLabel { color: palette(window-text); }
+    QFileDialog, QColorDialog, QMessageBox { background: palette(base); }
     QFileDialog QTreeView, QFileDialog QListView, QFileDialog QLineEdit, QFileDialog QComboBox,
-    QColorDialog QLineEdit {{
-        background: {HIGH}; color: {TEXT}; border-radius: 12px; padding: 7px;
-        border: 1px solid transparent; selection-background-color: {TONAL};
-    }}
-    QFileDialog QHeaderView::section {{ background: {CONTAINER}; color: {MUTED}; padding: 6px; border: 0; }}
-    QFileDialog QLineEdit:focus, QColorDialog QLineEdit:focus {{ border-color: {PRIMARY}; }}
-    QFileDialog QToolButton {{ background: {HIGHEST}; border-radius: 12px; padding: 5px; }}
-    QFileDialog QToolButton:hover, QFileDialog QToolButton:checked {{ background: {TONAL}; }}
-    QFileDialog QTreeView::item, QFileDialog QListView::item {{ padding: 4px; border-radius: 9px; }}
-    QFileDialog QTreeView::item:selected, QFileDialog QListView::item:selected {{ background: {TONAL}; }}
-    QColorDialog QSpinBox {{ color: {TEXT}; padding: 5px; }}
-    QColorDialog QGroupBox {{ border: none; background: {CONTAINER}; border-radius: 14px; }}
-    QMessageBox QPushButton, QFileDialog QPushButton, QColorDialog QPushButton {{
-        color: {PRIMARY}; background: {HIGH}; border: 0; border-radius: 16px;
+    QColorDialog QLineEdit {
+        background: palette(button); color: palette(window-text); border-radius: 12px; padding: 7px;
+        border: 1px solid transparent; selection-background-color: palette(highlight);
+    }
+    QFileDialog QHeaderView::section { background: palette(alternate-base); color: palette(text); padding: 6px; border: 0; }
+    QFileDialog QLineEdit:focus, QColorDialog QLineEdit:focus { border-color: palette(link); }
+    QFileDialog QToolButton { background: palette(midlight); border-radius: 12px; padding: 5px; }
+    QFileDialog QToolButton:hover, QFileDialog QToolButton:checked { background: palette(highlight); }
+    QFileDialog QTreeView::item, QFileDialog QListView::item { padding: 4px; border-radius: 9px; }
+    QFileDialog QTreeView::item:selected, QFileDialog QListView::item:selected { background: palette(highlight); }
+    QColorDialog QSpinBox { color: palette(window-text); padding: 5px; }
+    QColorDialog QGroupBox { border: none; background: palette(alternate-base); border-radius: 14px; }
+    QMessageBox QPushButton, QFileDialog QPushButton, QColorDialog QPushButton {
+        color: palette(link); background: palette(button); border: 0; border-radius: 16px;
         font-size: 14px; padding: 8px 16px;
-    }}
-    QMessageBox QPushButton:default, QDialogButtonBox QPushButton:default {{
-        background: {PRIMARY}; color: {ON_PRIMARY};
-    }}
-    QMessageBox QPushButton:hover, QDialogButtonBox QPushButton:hover {{ background: {TONAL}; color: {TEXT}; }}
+    }
+    QMessageBox QPushButton:default, QDialogButtonBox QPushButton:default {
+        background: palette(link); color: palette(link-visited);
+    }
+    QMessageBox QPushButton:hover, QDialogButtonBox QPushButton:hover { background: palette(highlight); color: palette(window-text); }
 """
 
 # Scoped to forms and dialogs. The PDF text editor owns its exact font metrics.
@@ -184,11 +221,10 @@ class ShapeButton(QPushButton):
         font.setPixelSize(size)
         font.setWeight(QFont.DemiBold if filled else QFont.Medium)
         self.setFont(font)
+        self._material_painted = True
         if symbol:
-            from ui_icons import icon
-            glyph = QIcon(icon(symbol))
-            glyph.addPixmap(icon(symbol, ON_PRIMARY).pixmap(48, 48), QIcon.Normal, QIcon.On)
-            self.setIcon(glyph)
+            from ui_icons import set_glyph
+            set_glyph(self, symbol, active=True)
             self.setIconSize(QSize(20, 20))
         self.pressed.connect(lambda: self._animate(1.))
         self.released.connect(lambda: self._animate(0.))
@@ -203,8 +239,10 @@ class ShapeButton(QPushButton):
         return self.sizeHint()
 
     def _animate(self, target):
-        if not self.isVisible():
-            self._press = target
+        if not self.isVisible() or theme["motion"] == "Off":
+            if self._motion:
+                self._motion.stop()
+            self._press = 0.
             return
         if self._motion is None:
             self._motion = QVariantAnimation(self)
@@ -212,7 +250,7 @@ class ShapeButton(QPushButton):
         self._motion.stop()
         self._motion.setStartValue(self._press if target else max(.65, self._press))
         self._motion.setEndValue(target)
-        self._motion.setDuration(80 if target else 240)
+        self._motion.setDuration(theme.duration(80 if target else 240))
         self._motion.setEasingCurve(QEasingCurve.OutCubic if target else QEasingCurve.OutBack)
         self._motion.start()
 
@@ -222,16 +260,17 @@ class ShapeButton(QPushButton):
 
     def paintEvent(self, event):
         active = self.isChecked() or self.filled
-        bg = QColor(PRIMARY if active else HIGH)
-        fg = QColor(ON_PRIMARY if active else TEXT)
+        bg = ink(PRIMARY if active else HIGH)
+        fg = ink(ON_PRIMARY if active else TEXT)
         if not self.isEnabled():
-            bg, fg = QColor(HIGH), QColor("#91869e")
+            bg, fg = ink(HIGH), ink("#91869e")
         elif self.underMouse() or self.isDown():
             bg = bg.lighter(108 if active else 125)
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
             half = min(area.width(), area.height()) / 2
+            half *= theme.radius
             outer = half * (1 - .5 * self._press)
             inner = min(6, outer)
             if self.edge == "round":
@@ -256,7 +295,7 @@ class ShapeButton(QPushButton):
             path.closeSubpath()
             p.fillPath(path, bg)
             if self.hasFocus() and self.focusPolicy() != Qt.NoFocus:
-                p.setPen(QPen(QColor("#faf0ff" if active else PRIMARY), 1.6))
+                p.setPen(QPen(ink("#faf0ff" if active else PRIMARY), 1.6))
                 p.drawPath(path)
             p.setPen(fg)
             text = self.text()
@@ -276,6 +315,7 @@ class WaveSlider(QSlider):
     """Use the native slider's range, keyboard controls and direction."""
     def __init__(self, parent=None):
         super().__init__(Qt.Horizontal, parent)
+        self._material_painted = True
         self.setMinimumHeight(22)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -314,18 +354,19 @@ class WaveSlider(QSlider):
             thumb = 6 + QStyle.sliderPositionFromValue(self.minimum(), self.maximum(),
                         self.sliderPosition(), max(1, self.width() - 12))
             if thumb < self.width() - 12:
-                p.setPen(QPen(QColor("#625873"), 5, Qt.SolidLine, Qt.RoundCap))
+                p.setPen(QPen(ink("#625873"), 5, Qt.SolidLine, Qt.RoundCap))
                 p.drawLine(thumb + 8, int(mid), self.width() - 5, int(mid))
-            ink = QColor("#e9d7ff" if self.hasFocus() or self.isSliderDown() else PRIMARY)
+            active = ink("#e9d7ff" if self.hasFocus() or self.isSliderDown() else PRIMARY)
             if thumb > 13:
                 path = QPainterPath()
                 path.moveTo(5, mid)
+                wave = 8 if theme["waves"] else 0
                 count = max(1, round((thumb - 13) / 25))
                 step = (thumb - 13) / count
                 for i in range(count):
                     x = 5 + step*i
-                    path.cubicTo(x + step*.38, mid - 8, x + step*.62, mid + 8, x + step, mid)
-                p.setPen(QPen(ink, 4, Qt.SolidLine, Qt.RoundCap))
+                    path.cubicTo(x + step*.38, mid - wave, x + step*.62, mid + wave, x + step, mid)
+                p.setPen(QPen(active, 4, Qt.SolidLine, Qt.RoundCap))
                 p.drawPath(path)
-            p.setPen(QPen(ink, 5 if self.isSliderDown() else 4, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(active, 5 if self.isSliderDown() else 4, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(thumb, 3, thumb, self.height() - 3)

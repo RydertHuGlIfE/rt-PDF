@@ -1,3 +1,4 @@
+from appearance import ink, style
 from PySide6.QtCore import Qt, QSize, QRect, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QFont
 from PySide6.QtWidgets import (
@@ -25,12 +26,12 @@ class ThumbDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if option.state & QStyle.StateFlag.State_Selected:
-            painter.setBrush(QColor(191, 147, 255, 80))
-            painter.setPen(QPen(QColor("#d5bdff"), 2))
+            painter.setBrush(ink("#bf93ff", 80))
+            painter.setPen(QPen(ink("#d5bdff"), 2))
             painter.drawRoundedRect(frame, 10, 10)
         elif option.state & QStyle.StateFlag.State_MouseOver:
             painter.setBrush(QColor(255, 255, 255, 10))
-            painter.setPen(QPen(QColor("#ab8bd9"), 1.5))
+            painter.setPen(QPen(ink("#ab8bd9"), 1.5))
             painter.drawRoundedRect(frame, 8, 8)
         if isinstance(icon, QIcon):
             icon.paint(painter, card)
@@ -38,7 +39,7 @@ class ThumbDelegate(QStyledItemDelegate):
             if self.dark_pages and page_rect is not None:
                 target = page_rect.translated(card.topLeft())
                 darken_page(painter, target)
-                painter.setPen(QPen(QColor("#5f5865"), 1))
+                painter.setPen(QPen(ink("#5f5865"), 1))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(target.adjusted(0, 0, -1, -1))
 
@@ -49,7 +50,7 @@ class ThumbDelegate(QStyledItemDelegate):
             font.setPointSize(8)
             font.setWeight(QFont.Weight.Medium)
             painter.setFont(font)
-            painter.setPen(QColor("#d4c5eb"))
+            painter.setPen(ink("#d4c5eb"))
             label = str(page_idx + 1)
             tw = painter.fontMetrics().horizontalAdvance(label)
             painter.drawText(
@@ -80,7 +81,7 @@ class ThumbnailSidebar(QWidget):
         self._thumbnail_timer.timeout.connect(self._render_next_thumbnail)
         self._rendered = {}
 
-        self.setStyleSheet(f"""
+        style(self, f"""
             ThumbnailSidebar {{ background: {CONTAINER}; border: none; }}
             QListWidget {{ background: transparent; border: none; outline: none; padding: 2px; }}
         """)
@@ -177,7 +178,7 @@ class ThumbnailSidebar(QWidget):
         self.pages_button.setToolTip(f"{total_pages} pages")
         self.pages_button.setText("Pages")
         blank_pix = QPixmap(110, 145)
-        blank_pix.fill(QColor("#3b3348"))
+        blank_pix.fill(ink("#3b3348"))
         self.placeholder = self._make_icon(blank_pix)
         for i in range(total_pages):
             item = QListWidgetItem()

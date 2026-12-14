@@ -6,10 +6,25 @@ from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
+from appearance import theme
+
 PATHS = {
+    "settings": "M10 2h4l.6 2.7 2 .9 2.4-1.3 2.8 4-2.1 1.9v3.6l2.1 1.9-2.8 4-2.4-1.3-2 .9L14 22h-4l-.6-2.7-2-.9L5 19.7l-2.8-4 2.1-1.9v-3.6L2.2 8.3l2.8-4 2.4 1.3 2-.9z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0",
+    "palette": "M12 2a10 10 0 0 0 0 20c2 0 3-2 2-3.5-1.4-2.3.3-4 2.4-4h2.1c5.9 0 4.3-12.5-6.5-12.5z M7 10h.5M10 6.8h.5M15 7h.5M17.7 10h.5M6.5 14.5h.5",
+    "shapes": "M3 3h7v7H3z M17 2l5 8H12z M10 17.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M17 13l4.5 4.5L17 22l-4.5-4.5z",
+    "layout": "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2zM3 9h18M10 9v12",
+    "reset": "M3 4v6h6M3 10a9 9 0 1 1 2 8",
+    "text_edit": "M4 7V4h16v3 M12 4v15 M8 19h8 M3 22h18",
+    "text_add": "M3 7V5h13v2M9.5 5v14M6 19h7M18 11v8M14 15h8",
+    "pen": "M4 13l11-10q1-1 2 0l4 4q1 1 0 2L11 20l-8 1zM4 13l7 7M3 21l4-4M13 5l6 6",
+    "highlighter": "M3 21h15M5 17l2-3-1-1L16 3q1-1 2 0l3 3q1 1 0 2L11 18l-1-1-3 2zM9 10l5 5",
+    "eraser": "M3 13l10-10q1-1 2 0l6 6q1 1 0 2l-9 9H8l-5-5q-1-1 0-2z M8 8l8 8 M12 20h9",
+    "rect": "M6 5h12q3 0 3 3v8q0 3-3 3H6q-3 0-3-3V8q0-3 3-3z",
+    "undo": "M8 5l-5 5 5 5M3 10h10q8 0 8 9",
+    "redo": "M16 5l5 5-5 5M21 10H11q-8 0-8 9",
     "sliders": "M3 6h3m4 0h11M3 12h11m4 0h3M3 18h4m4 0h10 M10 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
-    "pointer": "M4 3l6 18 2.5-7.5L20 11z",
-    "home": "M2 11l10-9 10 9M5 9v12h5v-7h4v7h5V9",
+    "pointer": "M4 3l16 7-7 3-3 7z M13 13l7 7",
+    "home": "M3 10l9-8 9 8v9q0 2-2 2h-5v-7h-4v7H5q-2 0-2-2z",
     "downloads": "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
     "desktop": "M2 4h20v13H2zM12 17v4m-4 0h8",
     "drive": "M3 14l3-10h12l3 10v6H3zM3 14h18m-4 3h1",
@@ -34,11 +49,11 @@ PATHS = {
 
     "save_as": "M10 20H3V3h14l4 4v3M7 3v6h9V3M13 18l6-6 3 3-6 6-4 1z",
     "find": "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6",
-    "compare": "M2 4h8v16H2z M14 4h8v16h-8z",
+    "compare": "M8 4H5q-2 0-2 2v12q0 2 2 2h3M16 4h3q2 0 2 2v12q0 2-2 2h-3M12 3v18",
     "dark": "M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z",
     "spread": "M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14",
-    "present": "M2 4h20M4 4v13h16V4M12 17v4m-4 0h8M10 8l5 3-5 3z",
-    "tabs": "M3 4h18v16H3z M10 4v16 M3 9h7M3 14h7",
+    "present": "M2 4h20M4 4v13h16V4M12 17v4m-4 0h8M10 8l5 2.5-5 2.5z",
+    "tabs": "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2zM10 3v18M6.5 8h.1M6.5 12h.1",
     "organize": "M3 2h7v9H3z M14 2h7v9h-7z M3 15h7v7H3z M14 18h7m-3-3 3 3-3 3",
     "stamp": "M8 14v-2c0-2 1-3 1-5a3 3 0 0 1 6 0c0 2 1 3 1 5v2M4 14h16v4H4zM5 21h14",
     "export": "M13 3H4v18h16v-9 M11 13 21 3m-7 0h7v7",
@@ -53,26 +68,56 @@ PATHS = {
     "convert": "M7 3h13v15H7z M3 7v15h13 M8 14l4-5 6 6",
     "security": "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
     "sidebar": "M3 4h18v16H3z M9 4v16 M5.5 8h1m-1 4h1",
-    "radial": "M12 2a10 10 0 1 0 .01 0 M12 8a4 4 0 1 0 .01 0 M12 2v6m10 4h-6m-4 10v-6M2 12h6",
-    "smooth": "M4 8l4-4 4 4 M8 4v12 M12 16l4 4 4-4 M16 20V8",
-    "tools": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    "radial": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v6 M3 8l5 2 M6 20l4-5 M18 20l-4-5 M21 8l-5 2",
+    "smooth": "M5 7l4-4 4 4M9 3v12M11 17l4 4 4-4M15 21V9",
+    "tools": "M3 3h7v7H3zM14 6.5a3.5 3.5 0 1 1 7 0 3.5 3.5 0 1 1-7 0 M6.5 13l4 4-4 4-4-4zM14 14h7v7h-7z",
     "close": "M6 6l12 12M18 6L6 18",
     "left": "M15 5l-7 7 7 7",
     "right": "M9 5l7 7-7 7",
     "save": "M4 3h13l4 4v14H3V3z M7 3v6h9V3 M7 21v-7h10v7",
     "new": "M12 5v14 M5 12h14",
-    "document": "M5 2h9l5 5v15H5z M14 2v6h5",
+    "document": "M5 4q0-2 2-2h7l5 5v13q0 2-2 2H7q-2 0-2-2zM14 2v6h5M9 12h6M9 16h4",
     "recent": "M12 3a9 9 0 1 1-7.9 4.6 M2 4v5h5 M12 7v5l4 2",
-    "open": "M3 18V5h7l2 3h8v3 M3 19l3-8h16l-3 8z",
+    "open": "M3 18V6q0-2 2-2h5l2.5 3H19q2 0 2 2M3 19l3.5-8H22l-3.5 8z",
 }
 
 
-@lru_cache(maxsize=128)
 def icon(kind, color="#e3d7f4"):
+    # Color swatches represent real annotation colors.
+    tone = color if kind == "swatch" else theme.color(color)
+    return _glyph(kind, tone, theme["icons"])
+
+
+@lru_cache(maxsize=256)
+def _glyph(kind, color, variant):
+    weight = {"Rounded": 1.9, "Bold": 2.55, "Sharp": 1.65}[variant]
+    cap, join = ("square", "miter") if variant == "Sharp" else ("round", "round")
     data = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-            f'<path d="{PATHS[kind]}" fill="none" stroke="{color}" stroke-width="1.65" '
-            'stroke-linejoin="round" stroke-linecap="round"/></svg>')
+            f'<path d="{PATHS[kind]}" fill="none" stroke="{color}" stroke-width="{weight}" '
+            f'stroke-linejoin="{join}" stroke-linecap="{cap}"/></svg>')
     return _svg_icon(data)
+
+
+def set_glyph(widget, kind, color="#e3d7f4", active=False, size=0):
+    """Keep live buttons and icon labels in sync with the selected symbol style."""
+    widget._material_glyph = (kind, color, active, size)
+    glyph = icon(kind, color) if kind else QIcon()
+    if size:
+        widget.setPixmap(glyph.pixmap(size, size))
+        return
+    if active:
+        glyph = QIcon(glyph)
+        glyph.addPixmap(icon(kind, "#35155e").pixmap(48, 48), QIcon.Normal, QIcon.On)
+    if hasattr(widget, "_search_action"):
+        widget._search_action.setIcon(glyph)
+    else:
+        widget.setIcon(glyph)
+
+
+def add_search_icon(edit):
+    from PySide6.QtWidgets import QLineEdit
+    edit._search_action = edit.addAction(icon("find"), QLineEdit.LeadingPosition)
+    set_glyph(edit, "find", "#cac0d7")
 
 
 @lru_cache(maxsize=1)
@@ -83,14 +128,14 @@ def brand_icon():
             custom = QIcon(str(path))
             if not custom.pixmap(42, 42).isNull():
                 return custom
-    return _svg_icon("""
+    return _svg_icon(theme.sheet("""
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
           <path fill="#9365da" d="M2 9 24 2 33 31 11 38z"/>
           <path fill="#d6baff" d="M11 3h16l10 10v23H11z"/>
           <path fill="#fff0fc" d="M27 3v10h10z"/>
           <path fill="#552993" d="M16 17h16v3H16zm0 6h11v3H16z"/>
         </svg>
-    """, size=256)
+    """), size=256)
 
 
 def _svg_icon(data, size=96):

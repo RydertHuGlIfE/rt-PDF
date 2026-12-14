@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 
+from appearance import style
 from PySide6.QtCore import QProcess, Qt, Signal, QSize, QSettings, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QImage, QImageReader, QPixmap, QShortcut
 from PySide6.QtWidgets import (
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
 from newui import ReorderList
 from pdf_ops import add_lecture_sheet, expand_ranges_to_indices, parse_page_ranges, revision_entries, stamp_page
 from split_dialog import ChoiceBar, SplitOptions, stepper
-from ui_icons import icon
+from ui_icons import icon, set_glyph
 from material import ComboField, FORM, PRIMARY, ON_PRIMARY
 
 
@@ -64,7 +65,7 @@ def button(title, action, symbol=None, style=""):
     btn.setObjectName(style)
     btn.setCursor(Qt.PointingHandCursor)
     if symbol:
-        btn.setIcon(icon(symbol, ON_PRIMARY if style == "Primary" else PRIMARY))
+        set_glyph(btn, symbol, ON_PRIMARY if style == "Primary" else PRIMARY)
     btn.clicked.connect(action)
     return btn
 
@@ -140,7 +141,7 @@ class ToolPage(QStackedWidget):
         self.destination = None
         self.settings = QSettings("rt-PDF", "rt-PDF")
         self.setAcceptDrops(True)
-        self.setStyleSheet(STYLE)
+        style(self, STYLE)
         self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         self.addWidget(scroll)
@@ -167,8 +168,8 @@ class ToolPage(QStackedWidget):
         self.mark = QLabel()
         self.mark.setFixedSize(44, 44)
         self.mark.setAlignment(Qt.AlignCenter)
-        self.mark.setStyleSheet("background: #4a3865; border-radius: 15px;")
-        self.mark.setPixmap(icon(tool, PRIMARY).pixmap(24, 24))
+        style(self.mark, "background: #4a3865; border-radius: 15px;")
+        set_glyph(self.mark, tool, PRIMARY, size=24)
         heading.addWidget(self.mark)
         heading.addWidget(label(title, "Heading"), 1)
         self.header.addLayout(heading)
@@ -349,7 +350,7 @@ class ToolPage(QStackedWidget):
         layout.addWidget(self.filename)
         location = QHBoxLayout()
         self.folder = button("", self._choose_folder, "folder", "Link")
-        self.folder.setStyleSheet("text-align: left; padding-left: 0;")
+        style(self.folder, "text-align: left; padding-left: 0;")
         self.folder.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         location.addWidget(self.folder, 1)
         self.change_folder = button("Change…", self._choose_folder, style="Link")
@@ -859,7 +860,7 @@ class ToolPage(QStackedWidget):
             self.filename.clear()
             self.folder.setText("Same folder as input")
         self.summary.setText(error or self._output_summary(op, count))
-        self.summary.setStyleSheet("color: #ffb6b1;" if error else "")
+        style(self.summary, "color: #ffb6b1;" if error else "")
         self.run_button.setEnabled(bool(self.files) and not error)
         if self.tool == "export":
             self.copy_button.setEnabled(self.run_button.isEnabled())

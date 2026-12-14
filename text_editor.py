@@ -11,6 +11,7 @@ import subprocess
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
+from appearance import style, theme
 from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion, QShortcut
 from PySide6.QtWidgets import (
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QVBoxLayout, QWidget,
 )
 
-from ui_icons import icon
+from ui_icons import set_glyph
 from material import WaveSlider, ON_PRIMARY
 
 
@@ -606,8 +607,8 @@ class InlineTextEditor(QWidget):
 
         self.bar = QFrame(self)
         self.bar.setObjectName("FormatBar")
-        self.bar.setStyleSheet("""
-            QFrame#FormatBar { background: #251e30; border: 1px solid #655777; border-radius: 22px; }
+        style(self.bar, """
+            QFrame#FormatBar { background: @glass#251e30; border: 1px solid #655777; border-radius: 22px; }
             QFrame#SizeGroup { background: #413451; border: none; border-radius: 17px; }
             QPushButton { background: transparent; color: #efe4fc; font-size: 15px;
                 font-weight: 700; padding: 0; border: 1px solid transparent; border-radius: 17px; }
@@ -671,7 +672,7 @@ class InlineTextEditor(QWidget):
         self.btn_italic = self._button("Italic", self._on_style_toggle, symbol="italic")
         self.btn_italic.setCheckable(True)
         self.btn_color = self._button("Text color", self._pick_color, text="A")
-        self.btn_color.setStyleSheet("QPushButton { padding-bottom: 6px; font-weight: 600; }")
+        style(self.btn_color, "QPushButton { padding-bottom: 6px; font-weight: 600; }")
         self.swatch = QFrame(self.btn_color)
         self.swatch.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.swatch.setGeometry(8, 23, 18, 5)
@@ -710,6 +711,7 @@ class InlineTextEditor(QWidget):
         layout.addWidget(self.weight_row)
 
         self.edit = QLineEdit(self)
+        theme.changed.connect(self._theme_changed)
         self._edit_selection = None
         self.edit.returnPressed.connect(self.commit)
         self.edit.textChanged.connect(self._on_text_changed)
@@ -726,7 +728,7 @@ class InlineTextEditor(QWidget):
         button.setFixedSize(34, 34)
         button.setCursor(Qt.PointingHandCursor)
         if symbol:
-            button.setIcon(icon(symbol, color))
+            set_glyph(button, symbol, color)
             button.setIconSize(QSize(18, 18))
         button.clicked.connect(action)
         return button
@@ -854,16 +856,23 @@ class InlineTextEditor(QWidget):
         px_size = max(9, round(self.op.font_size * self._scale))
         f = build_edit_font(self.op, px_size, self.edit.text())
         self.edit.setFont(f)
+        self._set_editor_colors()
 
+    def _theme_changed(self, changed):
+        if self.op and changed & {"accent", "custom"}:
+            self._set_editor_colors()
+
+    def _set_editor_colors(self):
         bg = self.op.bg_color or QColor("white")
         fg = self.op.color
+        accent = theme.color("#7850b5")
         self.edit.setStyleSheet(f"""
             QLineEdit {{
                 background-color: {bg.name()};
                 color: {fg.name()};
-                selection-background-color: #7850b5;
+                selection-background-color: {accent};
                 selection-color: #ffffff;
-                border: 1.5px solid #7850b5;
+                border: 1.5px solid {accent};
                 border-radius: 4px;
                 padding: 0px 4px;
             }}

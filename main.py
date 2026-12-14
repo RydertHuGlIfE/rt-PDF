@@ -2,8 +2,9 @@ from collections import deque
 import sys
 import os
 
+from appearance import style, theme
 from PySide6.QtCore import Qt, Signal, QEvent, QSettings, QPoint, QSize
-from PySide6.QtGui import QAction, QKeySequence, QIcon
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QFileDialog, QMessageBox,
     QSplitter, QWidget, QVBoxLayout, QHBoxLayout,
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (
     QToolButton, QListWidget, QListWidgetItem, QStyle
 )
 
-from ui_icons import brand_icon, icon
+from ui_icons import brand_icon, icon, set_glyph
 from pdf_picker import PdfPicker
 from homepage import HomePage, FilenameLabel
 from toolkit import ToolPage, TOOLS
@@ -25,7 +26,7 @@ from sidebar import ThumbnailSidebar
 from newui import DrawboardToolRail, ToolPopover, RadialToolbar
 
 
-from material import LOW, HIGH, PRIMARY, TEXT, OUTLINE, WINDOW, ShapeButton, setup
+from material import LOW, HIGH, PRIMARY, TEXT, OUTLINE, WINDOW, ShapeButton, WindowOpacityLayer, setup
 
 
 class ViewerPage(QWidget):
@@ -44,7 +45,7 @@ class ViewerPage(QWidget):
         # A labelled toolbar must be allowed to shrink into its icon-only layout.
         self.header.setMinimumWidth(352)
         self.header.setAttribute(Qt.WA_StyledBackground)
-        self.header.setStyleSheet(f"""
+        style(self.header, f"""
             QWidget#Header {{ background: {LOW}; }}
             QWidget#Header[activePane="true"] {{ border-bottom: 2px solid {PRIMARY}; }}
             QLabel#HeaderTitle {{ color: {TEXT}; font-size: 15px; font-weight: 500; padding: 0 6px; }}
@@ -126,7 +127,7 @@ class ViewerPage(QWidget):
         self.viewer_splitter.setCollapsible(0, False)
         self.viewer_splitter.setCollapsible(1, False)
         self.viewer_splitter.setSizes([165, 980])
-        self.viewer_splitter.setStyleSheet(f"""
+        style(self.viewer_splitter, f"""
             QSplitter::handle {{ background-color: {OUTLINE}; width: 1px; }}
             QSplitter::handle:hover {{ background-color: {PRIMARY}; }}
         """)
@@ -195,10 +196,25 @@ class ViewerPage(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self.viewer_page)
+        theme.changed.connect(self.refresh_layout)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.adjust_header(self.width())
+
+    def refresh_layout(self, changed):
+        if "labels" in changed:
+            self._header_mode = None
+            self.adjust_header(self.width())
+        if "presets" in changed:
+            for button in self.tool_rail.presets:
+                button.setVisible(theme["presets"])
+        if "controls" in changed:
+            self.viewer._position_hud()
+        if changed & {"canvas", "accent", "surfaces", "custom"}:
+            self.viewer.viewport().update()
+            self.sidebar.list_widget.viewport().update()
+            self.radial.update()
 
     def adjust_header(self, width):
         compact, narrow = width < 770, width < 580
@@ -210,12 +226,13 @@ class ViewerPage(QWidget):
         margin = 4 if narrow else 12
         self.header.layout().setContentsMargins(margin, 0, margin, 0)
         self.btn_sidebar.setFixedSize(QSize(30, 34) if narrow else QSize(40, 40))
+        self.btn_sidebar.padding = 5 if narrow else 10
         for button, label, symbol in ((self.btn_open, "Open", "open"), (self.btn_save_as, "Save As", "save_as")):
             button.setAccessibleName(label)
             button.setToolTip(label)
             button.setText("" if compact else label)
-            button.setIcon(icon(symbol) if compact else QIcon())
-            button.setStyleSheet("padding: 0;" if compact else "")
+            set_glyph(button, symbol if compact else None)
+            style(button, "padding: 0;" if compact else "")
             button.setFixedHeight(36)
             button.setFixedWidth((30 if narrow else 38) if compact else button.sizeHint().width())
         self.btn_header_save.setFixedHeight(34 if narrow else 40)
@@ -224,7 +241,7 @@ class ViewerPage(QWidget):
         for button in self.view_buttons:
             button.setFixedHeight(34 if narrow else 40)
             button.padding = 5 if narrow else 10
-            show_label = width >= 1210 or (width >= 880 and button is self.btn_present)
+            show_label = theme["labels"] and (width >= 1210 or (width >= 880 and button is self.btn_present))
             button.setText(button.full_label if show_label else "")
             button.updateGeometry()
 
@@ -371,6 +388,13 @@ class PDFReader(QMainWindow):
 
         central = QWidget(self)
         self.setCentralWidget(central)
+        # Check the live Qt backend, since a Wayland session can also use XWayland.
+        self._opacity_layer = None
+        if QApplication.platformName() not in {"xcb", "windows", "cocoa"}:
+            # Qt needs an alpha-capable surface before the first show.
+            self.setAttribute(Qt.WA_TranslucentBackground)
+            central.setAutoFillBackground(True)
+            self._opacity_layer = WindowOpacityLayer(self)
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -383,7 +407,7 @@ class PDFReader(QMainWindow):
         self.tabbar.setExpanding(False)
         self.tabbar.setElideMode(Qt.TextElideMode.ElideRight)
         self.tabbar.setDrawBase(False)
-        self.tabbar.setStyleSheet("""
+        style(self.tabbar, """
             QTabBar::scroller { width: 32px; }
             QTabBar QToolButton { background: #302a3c; border: 0; border-radius: 12px; }
             QTabBar QToolButton:hover { background: #493968; }
@@ -414,6 +438,16 @@ class PDFReader(QMainWindow):
         self.btn_split.setCheckable(True)
         self.btn_split.clicked.connect(self.toggle_split)
         strip.addWidget(self.btn_split)
+        self.settings_panel = None
+        self.btn_settings = ShapeButton(symbol="settings", height=38, padding=10)
+        self.btn_settings.setIconSize(QSize(22, 22))
+        self.btn_settings.setCheckable(True)
+        self.btn_settings.setFocusPolicy(Qt.TabFocus)
+        self.btn_settings.setAccessibleName("Settings")
+        self.btn_settings.setToolTip("Settings (Ctrl+,)")
+        self.btn_settings.clicked.connect(self.toggle_settings)
+        self._bind_action("Settings", "Ctrl+,", self.btn_settings.click)
+        strip.addWidget(self.btn_settings)
         root.addLayout(strip)
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -422,7 +456,7 @@ class PDFReader(QMainWindow):
         self.vertical_tabs.setAccessibleName("Vertical tabs")
         self._expand_vertical_tabs(False)
         self.vertical_tabs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.vertical_tabs.setStyleSheet("""
+        style(self.vertical_tabs, """
             QListWidget { background: #1d1923; border: 0; padding: 6px; outline: 0; }
             QListWidget::item { border-radius: 21px; margin: 2px 0; }
             QListWidget::item:hover { background: #362e44; }
@@ -432,7 +466,7 @@ class PDFReader(QMainWindow):
         body.addWidget(self.vertical_tabs)
         self.tab_divider = QWidget()
         self.tab_divider.setFixedWidth(1)
-        self.tab_divider.setStyleSheet("background: #302a39;")
+        style(self.tab_divider, "background: #302a39;")
         body.addWidget(self.tab_divider)
         self.pages = Workspace()
         self.pages.paneFocused.connect(self.tabbar.setCurrentIndex)
@@ -479,6 +513,41 @@ class PDFReader(QMainWindow):
                 lambda _, act=action: act.setEnabled(isinstance(self.pages.currentWidget(), ViewerPage))
             )
 
+        self._update_appearance({"window"})
+        theme.changed.connect(self._update_appearance)
+
+    def set_window_transparency(self, percent):
+        if self._opacity_layer is not None:
+            self._opacity_layer.set_transparency(percent)
+        else:
+            self.setWindowOpacity(1.0 - percent / 100)
+
+    def _update_appearance(self, changed):
+        if "window" in changed:
+            self.set_window_transparency(theme["window"])
+        if changed & {"accent", "custom", "surfaces"}:
+            QApplication.setWindowIcon(brand_icon())
+        if changed & {"icons", "accent", "surfaces", "custom"}:
+            for i in range(self.tabbar.count()):
+                self.tabbar.setTabIcon(i, icon(self._tab_symbol(self.pages.widget(i))))
+
+    def toggle_settings(self):
+        if self.settings_panel is None:
+            from preferences import SettingsPanel
+            self.settings_panel = SettingsPanel(self)
+        if self.settings_panel.isVisible():
+            self.settings_panel.dismiss()
+        else:
+            self.settings_panel.open()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._opacity_layer is not None and not self._opacity_layer.isHidden():
+            self._opacity_layer.setGeometry(self.rect())
+        panel = getattr(self, "settings_panel", None)
+        if panel is not None and panel.isVisible():
+            panel.reposition()
+
     def _bind_action(self, name, sequence, slot):
         action = QAction(name, self)
         action.setShortcut(QKeySequence(sequence))
@@ -489,7 +558,7 @@ class PDFReader(QMainWindow):
     def _expand_vertical_tabs(self, expanded):
         self._tabs_expanded = expanded
         self.vertical_tabs.setFixedWidth(236 if expanded else 60)
-        self.expand_tabs_button.setIcon(icon("left" if expanded else "right"))
+        set_glyph(self.expand_tabs_button, "left" if expanded else "right")
         self.expand_tabs_button.setToolTip("Hide tab names" if expanded else "Show tab names and close buttons")
         self.expand_tabs_button.setText("Collapse" if expanded else "Expand")
         self.expand_tabs_button.setAccessibleName("Collapse vertical tabs" if expanded else "Expand vertical tabs")
@@ -511,12 +580,12 @@ class PDFReader(QMainWindow):
 
     def _close_button(self, widget):
         button = QToolButton()
-        button.setIcon(icon("close"))
+        set_glyph(button, "close")
         button.setIconSize(QSize(14, 14))
         button.setFixedSize(22, 22)
         button.setAccessibleName("Close tab")
         button.setToolTip("Close tab")
-        button.setStyleSheet("""
+        style(button, """
             QToolButton { background: transparent; border: 0; border-radius: 11px; }
             QToolButton:hover { background: #665277; }
             QToolButton:pressed { background: #805c8a; }
@@ -532,15 +601,17 @@ class PDFReader(QMainWindow):
         label.setText(label.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, 148))
         row.setToolTip(self.tabbar.tabToolTip(index))
 
+    @staticmethod
+    def _tab_symbol(widget):
+        if isinstance(widget, ToolPage):
+            return widget.tool
+        return "document" if isinstance(widget, ViewerPage) else "home"
+
     def _insert(self, widget, title, idx=None):
         if idx is None:
             idx = self.tabbar.count()
         self.pages.insertWidget(idx, widget)
-        tab_icon = icon(
-            widget.tool if isinstance(widget, ToolPage)
-            else "document" if isinstance(widget, ViewerPage)
-            else "home"
-        )
+        tab_icon = icon(self._tab_symbol(widget))
         self.tabbar.insertTab(idx, tab_icon, title)
         self.tabbar.setTabToolTip(idx, title)
         preferred = self.tabbar.style().styleHint(QStyle.StyleHint.SH_TabBar_CloseButtonPosition)
@@ -555,9 +626,9 @@ class PDFReader(QMainWindow):
         layout.setContentsMargins(10, 0, 10, 0)
         mark = QLabel()
         mark.setAlignment(Qt.AlignCenter)
-        mark.setPixmap(self.tabbar.tabIcon(idx).pixmap(20, 20))
+        set_glyph(mark, self._tab_symbol(widget), size=20)
         row.title_label = QLabel()
-        row.title_label.setStyleSheet("color: #f0e7fc;")
+        style(row.title_label, "color: #f0e7fc;")
         for label in (mark, row.title_label):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(mark)
@@ -655,6 +726,8 @@ class PDFReader(QMainWindow):
     def switch_tab(self, index):
         if index < 0 or index >= self.pages.count():
             return
+        if self.settings_panel and self.settings_panel.isVisible():
+            self.settings_panel.dismiss()
         self.pages.setCurrentIndex(index)
         if self.vertical_tabs.item(index):
             self.vertical_tabs.setCurrentRow(index)
@@ -814,6 +887,8 @@ class PDFReader(QMainWindow):
             QMessageBox.warning(self, "Save PDF", "Could not save this document.")
 
     def keyPressEvent(self, event):
+        if self.settings_panel and self.settings_panel.isVisible():
+            return super().keyPressEvent(event)
         page = self.pages.currentWidget()
         if (
             isinstance(page, ViewerPage)
@@ -874,8 +949,8 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("rt-PDF")
     app.setDesktopFileName("rt-pdf")
-    app.setWindowIcon(brand_icon())
     setup(app)
+    app.setWindowIcon(brand_icon())
 
     cli_path = sys.argv[1] if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]) else None
     window = PDFReader(start_home=not cli_path)

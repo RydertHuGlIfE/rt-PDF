@@ -13,8 +13,8 @@ class Workspace(QSplitter):
         self.setChildrenCollapsible(False)
         self.setHandleWidth(6)
         self.setStyleSheet("""
-            Workspace::handle { background: #44394f; }
-            Workspace::handle:hover { background: #b597e3; }
+            Workspace::handle { background: palette(mid); }
+            Workspace::handle:hover { background: palette(link); }
         """)
         self.current = None
         self.pair = ()

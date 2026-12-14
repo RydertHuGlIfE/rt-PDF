@@ -78,7 +78,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(os.access(launcher, os.X_OK))
         self.command("bash", "-n", launcher)
         self.assertTrue((self.data / "rt-pdf/app/study.py").is_file())
-        self.assertTrue((self.data / "rt-pdf/app/material.py").is_file())
+        for module in ("material.py", "appearance.py", "preferences.py"):
+            self.assertTrue((self.data / "rt-pdf/app" / module).is_file())
         desktop = self.data / "applications/rt-pdf.desktop"
         self.assertIn(f'Exec="{launcher}" %f', desktop.read_text())
         if shutil.which("desktop-file-validate"):
