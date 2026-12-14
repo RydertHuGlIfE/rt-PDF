@@ -198,10 +198,10 @@ class ReaderTest(unittest.TestCase):
         self.assertTrue(restored.sidebar.isVisible())
 
     def test_split_picker_cancel_and_non_document_restore(self):
-        with patch("main.QFileDialog.getOpenFileName", return_value=("", "")):
+        with patch("main.PdfPicker.choose", return_value=""):
             self.w.btn_split.click()
             self.assertFalse(self.w.btn_split.isChecked())
-        with patch("main.QFileDialog.getOpenFileName", return_value=(str(self.other), "")):
+        with patch("main.PdfPicker.choose", return_value=str(self.other)):
             self.w.btn_split.click()
         self.assertEqual(len(self.w.pages.pair), 2)
         self.w.btn_split.click()

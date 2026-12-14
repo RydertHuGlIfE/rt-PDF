@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui_icons import icon
+from pdf_picker import PdfPicker
 from homepage import HomePage, FilenameLabel
 from toolkit import ToolPage, TOOLS
 from smooth_pdf import SmoothPdfViewer
@@ -661,7 +662,7 @@ class PDFReader(QMainWindow):
             return
         other = next((page for page in self.recent_views if page is not current), None)
         if other is None:
-            path, _ = QFileDialog.getOpenFileName(self, "Compare with PDF", "", "PDF files (*.pdf)")
+            path = PdfPicker.choose(self, "Compare with PDF")
             if not path or not self.open_document(path):
                 self.btn_split.setChecked(False)
                 return
@@ -760,7 +761,7 @@ class PDFReader(QMainWindow):
 
     def open_pdf_in_current_tab(self, path=None):
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, "Open PDF", "", "PDF files (*.pdf)")
+            path = PdfPicker.choose(self)
         if path:
             self.open_document(path)
 
@@ -772,6 +773,7 @@ class PDFReader(QMainWindow):
             page.deleteLater()
             QMessageBox.warning(self, "Open PDF", "Could not open this document.")
             return
+        QSettings("rt-PDF", "rt-PDF").setValue("lastPdfFolder", os.path.dirname(path))
         page.sidebar.load_document(page.viewer.doc)
         page.openRequested.connect(self.open_pdf_in_current_tab)
         page.saveRequested.connect(lambda: self.save_document(page))

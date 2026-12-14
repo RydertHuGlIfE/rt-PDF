@@ -20,6 +20,7 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 - **Two pages** fits consecutive pages side by side. The arrows move one pair at a time. Click a page or its thumbnail to select it.
 - **Present** (`F5`) shows one page at a time in fullscreen, including pending edits. Use the arrow keys, Space, mouse, or scroll wheel to navigate. Move the pointer to reveal controls. Press `Esc` or `F5` to return to the last page shown.
 - **Page Thumbnail Sidebar:** Collapsible (`F4`) live-rendered thumbnail strip synchronized with the active scroll position.
+- **Open PDF** (`Ctrl+O`) remembers the last folder and previews the selected PDF. Use Recent or a folder shortcut, type to filter names, or press `Ctrl+L` to paste a path. `Ctrl+H` shows hidden files. Use `Alt+Left`, `Alt+Right`, and `Alt+Up` to navigate.
 - **Drag & Drop + CLI Support:** Drop any `.pdf` onto the window or launch directly via `python main.py path/to/file.pdf`.
 
 ### 2. Sejda-Style In-PDF Text Editing
@@ -76,6 +77,7 @@ Tool forms, file pickers, and results each stay inside their tool tab. You can s
 | `E` | Eraser tool |
 | `R` | Rectangle tool |
 | `A` | Toggle Stroke / Color Properties Popover |
+| `Ctrl + O` | Browse and preview PDFs |
 | `Ctrl + T` / `Ctrl + W` | Open or close a workspace tab |
 | `Ctrl + Shift + T` | Reopen the last closed tab |
 | `Ctrl + F` | Find text in the active PDF |

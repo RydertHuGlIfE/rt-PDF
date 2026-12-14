@@ -6,6 +6,16 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 PATHS = {
+    "home": "M2 11l10-9 10 9M5 9v12h5v-7h4v7h5V9",
+    "downloads": "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+    "desktop": "M2 4h20v13H2zM12 17v4m-4 0h8",
+    "drive": "M3 14l3-10h12l3 10v6H3zM3 14h18m-4 3h1",
+    "folder": "M3 5h7l2 3h9v12H3z",
+    "back": "M20 12H4m7-7-7 7 7 7",
+    "forward": "M4 12h16m-7-7 7 7-7 7",
+    "up": "M12 20V4m-7 7 7-7 7 7",
+    "hidden": "M2 12Q12 -4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+
     "save_as": "M10 20H3V3h14l4 4v3M7 3v6h9V3M13 18l6-6 3 3-6 6-4 1z",
     "find": "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6",
     "compare": "M2 4h8v16H2z M14 4h8v16h-8z",
