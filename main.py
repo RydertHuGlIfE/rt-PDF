@@ -644,6 +644,18 @@ class PDFReader(QMainWindow):
         home.pdfSelected.connect(self.open_pdf_in_current_tab)
         home.toolRequested.connect(self.open_tool)
         self._insert(home, "Home")
+        return home
+
+    def _back_to_tools(self, origin):
+        homes = [self.pages.widget(i) for i in range(self.pages.count())
+                 if isinstance(self.pages.widget(i), HomePage)]
+        if homes:
+            home = origin if origin in homes else homes[-1]
+            self.tabbar.setCurrentIndex(self.pages.indexOf(home))
+        else:
+            home = self.new_tab()
+        home.btn_tools_tab.click()
+        home.btn_tools_tab.setFocus()
 
     def open_tool(self, tool):
         if tool == "organize":
@@ -660,6 +672,8 @@ class PDFReader(QMainWindow):
                 self.organize(page)
             return
         page = ToolPage(tool)
+        origin = self.pages.currentWidget()
+        page.backRequested.connect(lambda: self._back_to_tools(origin))
         page.openResult.connect(self.open_document)
         page.pdfsCreated.connect(self._remember_files)
         self._insert(page, TOOLS[tool][0])

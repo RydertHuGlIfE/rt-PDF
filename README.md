@@ -61,7 +61,7 @@ Drafts contain unencrypted edit data, including text, under `$XDG_CONFIG_HOME/rt
 - **Recent files** — Search by filename or look for the first-page preview. Click anywhere on a file row to open it. Hover over shortened names for the full filename. Use × to remove an entry or **Clear list** to clear recent files.
 - **Vertical tabs:** Click the layout button at the top left to switch between horizontal and vertical tabs.
 
-Tool forms, file pickers, and results each stay inside their tool tab. You can switch documents or close tabs during processing.
+Press `Esc` or click **Back to PDF tools** to return to the tools list. The tool tab keeps its files, settings and results, and running jobs continue. If a dropdown, file picker or overwrite prompt is open, `Esc` dismisses it first.
 
 **10 offline PDF tools**
   1. **Merge PDFs** — Combine multiple PDFs into a single document.
@@ -81,7 +81,8 @@ Tool forms, file pickers, and results each stay inside their tool tab. You can s
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Esc` | Switch to Pan / Scroll tool |
+| `Esc` *(in a PDF)* | Switch to Pan / Scroll tool |
+| `Esc` *(in a tool)* | Go back one step toward the PDF tools list |
 | `T` | Edit PDF Text tool |
 | `P` | Pen tool |
 | `H` | Highlight selected text or activate the highlighter |

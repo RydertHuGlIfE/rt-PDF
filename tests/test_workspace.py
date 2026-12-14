@@ -9,7 +9,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from annotation import ToolType
+from homepage import HomePage
 from main import PDFReader, ViewerPage
+from toolkit import TOOLS
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -43,6 +45,82 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(tool.mode.currentData(), "target")
         window.close_tab(0)
         self.assertEqual(window.tabbar.count(), 1)
+
+    def test_escape_returns_from_each_tool_with_form_state_intact(self):
+        window = self.window
+        home = window.pages.currentWidget()
+        for name in TOOLS:
+            with self.subTest(tool=name):
+                window.open_tool(name)
+                tool = window.pages.currentWidget()
+                if name == "compress":
+                    tool.mode.setCurrentIndex(3)
+                    tool.target.setFocus()
+                elif hasattr(tool, "ranges"):
+                    tool.ranges.setText("1-3")
+                    tool.ranges.setFocus()
+                elif tool.multiple:
+                    tool.order.setFocus()
+                elif name == "security":
+                    tool.password.setFocus()
+                else:
+                    tool.back_button.setFocus()
+                self.app.processEvents()
+                QTest.keyClick(self.app.focusWidget(), Qt.Key_Escape)
+                self.assertIs(window.pages.currentWidget(), home)
+                self.assertTrue(home.btn_tools_tab.isChecked())
+                self.assertGreaterEqual(window.pages.indexOf(tool), 0)
+                if hasattr(tool, "ranges"):
+                    self.assertEqual(tool.ranges.text(), "1-3")
+
+    def test_back_button_returns_to_origin_or_recreates_home(self):
+        window = self.window
+        window.vertical_action.setChecked(True)
+        home = window.pages.currentWidget()
+        window.open_tool("rotate")
+        tool = window.pages.currentWidget()
+        window.new_tab()
+        window.tabbar.setCurrentIndex(window.pages.indexOf(tool))
+        tool.form.setEnabled(False)  # A running job disables only the form.
+        QTest.mouseClick(tool.back_button, Qt.LeftButton)
+        self.assertIs(window.pages.currentWidget(), home)
+        window.close_tab(2)
+        window.close_tab(0)
+        QTest.qWait(10)
+        self.assertIs(window.pages.currentWidget(), tool)
+        QTest.keyClick(window, Qt.Key_Escape)
+        new_home = window.pages.currentWidget()
+        self.assertIsInstance(new_home, HomePage)
+        self.assertTrue(new_home.btn_tools_tab.isChecked())
+        self.assertEqual(window.vertical_tabs.currentRow(), window.pages.indexOf(new_home))
+
+    def test_escape_dismisses_nested_tool_controls_first(self):
+        window = self.window
+        home = window.pages.currentWidget()
+        window.open_tool("rotate")
+        tool = window.pages.currentWidget()
+        tool.mode.setFocus()
+        self.app.processEvents()
+        tool.mode.showPopup()
+        QTest.keyClick(tool.mode.view(), Qt.Key_Escape)
+        self.assertFalse(tool.mode.view().isVisible())
+        self.assertIs(window.pages.currentWidget(), tool)
+        # Qt's offscreen platform loses the active window when a popup closes.
+        window.activateWindow()
+        self.app.processEvents()
+        tool.choose_input()
+        self.app.processEvents()
+        self.assertTrue(tool.picker.isAncestorOf(self.app.focusWidget()))
+        QTest.keyClick(self.app.focusWidget(), Qt.Key_Escape)
+        self.assertIsNone(tool.picker)
+        self.assertIs(window.pages.currentWidget(), tool)
+        tool._confirm_output(__file__, {})
+        QTest.keyClick(self.app.focusWidget(), Qt.Key_Escape)
+        self.assertEqual(tool.currentIndex(), 0)
+        self.assertIsNone(tool.process)
+        self.assertIs(window.pages.currentWidget(), tool)
+        QTest.keyClick(window, Qt.Key_Escape)
+        self.assertIs(window.pages.currentWidget(), home)
 
     def test_sidebar_reopens_and_wheel_can_be_dragged(self):
         page = ViewerPage()

@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, Qt, Signal
+from PySide6.QtGui import QShortcut
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton, QScrollArea,
@@ -29,6 +30,7 @@ TOOLS = {
 
 
 class ToolPage(QStackedWidget):
+    backRequested = Signal()
     openResult = Signal(str)
     pdfsCreated = Signal(list)
 
@@ -51,6 +53,8 @@ class ToolPage(QStackedWidget):
             }
             QPushButton:hover, QPushButton:focus { border-color: #6d9fff; }
             QPushButton:disabled { color: #888c96; }
+            QPushButton#Back { background: transparent; border: 0; color: #bed0ee; padding: 6px 4px; }
+            QPushButton#Back:hover, QPushButton#Back:focus { background: #242c38; color: white; }
             QPushButton#Primary { background: #275dc7; color: white; }
             QPushButton#Primary:disabled { background: #282b33; color: #9399a5; }
         """)
@@ -61,12 +65,24 @@ class ToolPage(QStackedWidget):
         page.setObjectName("ToolPage")
         scroll.setWidget(page)
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(24, 24, 24, 24)
+        outer.setContentsMargins(24, 14, 24, 24)
+        content = QWidget()
+        outer.addWidget(content, 0, Qt.AlignmentFlag.AlignHCenter)
+        column = QVBoxLayout(content)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(10)
+        self.back_button = QPushButton(icon("back"), " Back to PDF tools")
+        self.back_button.setObjectName("Back")
+        self.back_button.setToolTip("Back to PDF tools (Esc)")
+        self.back_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_button.clicked.connect(self.backRequested.emit)
+        # The hidden form must yield Esc to the picker or overwrite prompt.
+        QShortcut("Esc", self.back_button).activated.connect(self.back_button.click)
+        column.addWidget(self.back_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.form = QFrame()
         self.form.setObjectName("Form")
         self.form.setMaximumWidth(720)
-        outer.addWidget(self.form)
-        outer.setAlignment(self.form, Qt.AlignmentFlag.AlignHCenter)
+        column.addWidget(self.form)
         self.form.setMinimumWidth(420)
         outer.addStretch()
         layout = QVBoxLayout(self.form)
@@ -281,6 +297,7 @@ class ToolPage(QStackedWidget):
         layout.addWidget(prompt)
         row = QHBoxLayout()
         cancel = QPushButton("Back")
+        QShortcut("Esc", cancel).activated.connect(cancel.click)
         replace = QPushButton("Replace file")
         row.addWidget(cancel)
         row.addWidget(replace)
