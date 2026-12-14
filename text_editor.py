@@ -11,12 +11,14 @@ from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
 import pymupdf
-from PySide6.QtCore import Qt, QPointF, QRectF, Signal
+from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion, QShortcut
 from PySide6.QtWidgets import (
-    QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QSlider, QDoubleSpinBox, QWidget
+    QBoxLayout, QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QSlider, QDoubleSpinBox, QVBoxLayout, QWidget,
 )
+
+from ui_icons import icon
 
 pymupdf.TOOLS.set_small_glyph_heights(True)
 
@@ -570,138 +572,186 @@ class InlineTextEditor(QWidget):
 
         self.bar = QFrame(self)
         self.bar.setObjectName("FormatBar")
-        self.bar.setFixedHeight(36)
         self.bar.setStyleSheet("""
             QFrame#FormatBar {
-                background-color: #18181b;
-                border: 1px solid #3f3f46;
-                border-radius: 9px;
+                background: #191d26;
+                border: 1px solid #394354;
+                border-radius: 10px;
+            }
+            QFrame#SizeGroup {
+                background: #282f3c;
+                border: 1px solid #414d61;
+                border-radius: 6px;
             }
             QPushButton {
                 background: transparent;
-                color: #e4e4e7;
-                font-size: 12px;
+                color: #eaf0fa;
+                font-size: 15px;
                 font-weight: 700;
-                border: none;
+                padding: 0;
+                border: 1px solid transparent;
                 border-radius: 5px;
-                padding: 2px 8px;
             }
-            QPushButton:hover { background-color: #27272a; }
-            QPushButton:checked { background-color: #3b82f6; color: #ffffff; }
+            QPushButton:hover { background: #354053; }
+            QPushButton:pressed { background: #465674; }
+            QPushButton:checked { background: #294f86; border-color: #487bc3; color: white; }
+            QPushButton#Delete:hover { background: #522c38; }
+            QPushButton#Done { background: #2866d5; color: white; font-size: 13px; font-weight: 600; }
+            QPushButton#Done:hover { background: #377be9; }
+            QPushButton:focus { border-color: #97c4ff; }
             QDoubleSpinBox {
-                background: #27272a;
-                color: #ffffff;
-                border: 1px solid #3f3f46;
-                border-radius: 5px;
-                padding: 2px 6px;
-                font-size: 11px;
+                background: #151a23;
+                color: #f1f5fc;
+                border: 1px solid transparent;
+                font-size: 13px;
+                padding: 0;
+                selection-background-color: #356ab8;
             }
-            QSlider::groove:horizontal {
-                background: #3f3f46;
-                height: 4px;
-                border-radius: 2px;
-            }
-            QSlider::sub-page:horizontal {
-                background: #3b82f6;
-                height: 4px;
-                border-radius: 2px;
-            }
+            QDoubleSpinBox:focus { border-color: #75abff; }
+            QFrame#Rule { background: #414b5f; }
+            QSlider { background: transparent; }
+            QSlider::groove:horizontal { background: #414b5f; height: 4px; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: #649fff; border-radius: 2px; }
             QSlider::handle:horizontal {
-                background: #ffffff;
-                border: 2px solid #3b82f6;
+                background: #e6f1ff;
                 width: 12px;
-                height: 12px;
-                border-radius: 7px;
-                margin: -5px 0;
+                margin: -4px 0;
+                border-radius: 6px;
             }
-            QSlider:disabled::handle:horizontal {
-                background: #71717a;
-                border-color: #52525b;
-            }
-            QSlider:disabled::sub-page:horizontal {
-                background: #52525b;
-            }
-            QLabel {
-                color: #94a3b8;
-                font-size: 10.5px;
-                font-weight: 600;
-                background: transparent;
-                border: none;
-            }
+            QLabel { color: #b9c7dc; font-size: 12px; background: transparent; }
         """)
-        bl = QHBoxLayout(self.bar)
-        bl.setContentsMargins(8, 4, 8, 4)
-        bl.setSpacing(6)
+        layout = QVBoxLayout(self.bar)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(5)
+        self.controls = QBoxLayout(QBoxLayout.LeftToRight)
+        self.controls.setSpacing(7)
+        layout.addLayout(self.controls)
 
-        self.spin_size = QDoubleSpinBox(self.bar)
+        size_group = QFrame()
+        size_group.setObjectName("SizeGroup")
+        sizes = QHBoxLayout(size_group)
+        sizes.setContentsMargins(0, 0, 0, 0)
+        sizes.setSpacing(0)
+        self.controls.addWidget(size_group)
+        self.spin_size = QDoubleSpinBox()
         self.spin_size.setDecimals(1)
         self.spin_size.setRange(6, 120)
-        self.spin_size.setSuffix("pt")
-        self.spin_size.setFixedWidth(82)
+        self.spin_size.setSingleStep(0.5)
+        self.spin_size.setButtonSymbols(QDoubleSpinBox.NoButtons)
+        self.spin_size.setSuffix(" pt")
+        self.spin_size.setAlignment(Qt.AlignCenter)
+        self.spin_size.setFixedSize(70, 30)
+        self.spin_size.setAccessibleName("Font size in points")
+        self.spin_size.setToolTip("Font size in points")
         self.spin_size.valueChanged.connect(self._on_size_changed)
-        bl.addWidget(self.spin_size)
+        self.btn_size_down = self._button("Decrease font size by 0.5 pt (Shift + -)", lambda: self._step_size(-1),
+                                          symbol="chevron_down")
+        self.btn_size_up = self._button("Increase font size by 0.5 pt (Shift + +)", lambda: self._step_size(1),
+                                        symbol="chevron_up")
+        for btn in (self.btn_size_down, self.btn_size_up):
+            btn.setAutoRepeat(True)
+            btn.setAutoRepeatInterval(100)
+        sizes.addWidget(self.btn_size_down)
+        sizes.addWidget(self.spin_size, 1)
+        sizes.addWidget(self.btn_size_up)
 
-        self.btn_bold = QPushButton("B", self.bar)
+        self.action_layout = actions = QHBoxLayout()
+        actions.setSpacing(3)
+        self.controls.addLayout(actions)
+        self.btn_bold = self._button("Bold (Ctrl+B)", self._on_bold_toggled, text="B")
         self.btn_bold.setCheckable(True)
-        self.btn_bold.setToolTip("Bold (Ctrl+B)")
         bold = QShortcut("Ctrl+B", self)
         bold.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         bold.setAutoRepeat(False)
         bold.activated.connect(self.btn_bold.click)
-        self.btn_bold.setFixedSize(26, 26)
-        self.btn_bold.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_bold.clicked.connect(self._on_bold_toggled)
-        bl.addWidget(self.btn_bold)
-
-        self.slider_bold = QSlider(Qt.Orientation.Horizontal, self.bar)
-        self.slider_bold.setRange(0, 100)
-        self.slider_bold.setValue(60)
-        self.slider_bold.setFixedWidth(74)
-        self.slider_bold.setToolTip("Bold Weight")
-        self.slider_bold.valueChanged.connect(self._on_bold_slider)
-        bl.addWidget(self.slider_bold)
-
-        self.lbl_bold = QLabel("60", self.bar)
-        self.lbl_bold.setFixedWidth(22)
-        self.lbl_bold.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        bl.addWidget(self.lbl_bold)
-
-        self.btn_italic = QPushButton("I", self.bar)
+        self.btn_italic = self._button("Italic", self._on_style_toggle, symbol="italic")
         self.btn_italic.setCheckable(True)
-        self.btn_italic.setToolTip("Italic")
-        self.btn_italic.setStyleSheet("font-style: italic;")
-        self.btn_italic.setFixedSize(26, 26)
-        self.btn_italic.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_italic.clicked.connect(self._on_style_toggle)
-        bl.addWidget(self.btn_italic)
+        self.btn_color = self._button("Text color", self._pick_color, text="A")
+        self.btn_color.setStyleSheet("QPushButton { padding-bottom: 6px; font-weight: 600; }")
+        self.swatch = QFrame(self.btn_color)
+        self.swatch.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.swatch.setGeometry(6, 21, 18, 5)
+        actions.addWidget(self.btn_bold)
+        actions.addWidget(self.btn_italic)
+        actions.addWidget(self.btn_color)
+        divider = QFrame()
+        divider.setObjectName("Rule")
+        divider.setFixedSize(1, 20)
+        actions.addSpacing(3)
+        actions.addWidget(divider)
+        actions.addSpacing(3)
+        self.btn_delete = self._button("Delete this text", self._delete_span, symbol="trash", color="#ff9494")
+        self.btn_delete.setObjectName("Delete")
+        self.btn_done = self._button("Apply edit (Enter)", self.commit, symbol="check", color="#ffffff")
+        self.btn_done.setObjectName("Done")
+        actions.addWidget(self.btn_delete)
+        actions.addWidget(self.btn_done)
 
-        self.btn_color = QPushButton("", self.bar)
-        self.btn_color.setFixedSize(20, 20)
-        self.btn_color.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_color.setToolTip("Text Color")
-        self.btn_color.clicked.connect(self._pick_color)
-        bl.addWidget(self.btn_color)
-
-        self.btn_delete = QPushButton("Del", self.bar)
-        self.btn_delete.setToolTip("Delete this text")
-        self.btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_delete.setStyleSheet("QPushButton { color: #f87171; } QPushButton:hover { background: #451a1a; }")
-        self.btn_delete.clicked.connect(self._delete_span)
-        bl.addWidget(self.btn_delete)
-
-        self.btn_done = QPushButton("✓", self.bar)
-        self.btn_done.setToolTip("Apply edit (Enter)")
-        self.btn_done.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_done.setStyleSheet("QPushButton { color: #4ade80; } QPushButton:hover { background: #14532d; }")
-        self.btn_done.clicked.connect(self.commit)
-        bl.addWidget(self.btn_done)
-
-        self.bar.adjustSize()
+        self.weight_row = QWidget()
+        weights = QHBoxLayout(self.weight_row)
+        weights.setContentsMargins(5, 0, 5, 0)
+        weights.setSpacing(8)
+        self.slider_bold = QSlider(Qt.Horizontal)
+        self.slider_bold.setRange(0, 100)
+        self.slider_bold.setFixedHeight(22)
+        self.slider_bold.setCursor(Qt.PointingHandCursor)
+        self.slider_bold.setAccessibleName("Bold weight")
+        self.slider_bold.valueChanged.connect(self._on_bold_slider)
+        self.lbl_bold = QLabel()
+        self.lbl_bold.setFixedWidth(26)
+        self.lbl_bold.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        weights.addWidget(QLabel("Weight"))
+        weights.addWidget(self.slider_bold, 1)
+        weights.addWidget(self.lbl_bold)
+        layout.addWidget(self.weight_row)
 
         self.edit = QLineEdit(self)
+        self._edit_selection = None
         self.edit.returnPressed.connect(self.commit)
         self.edit.textChanged.connect(self._on_text_changed)
+        # Printable Shift combinations are normally consumed by the focused input.
+        for control in (self.edit, self.spin_size, self.spin_size.lineEdit(), self.slider_bold,
+                        *self.bar.findChildren(QPushButton)):
+            control.installEventFilter(self)
         self.hide()
+
+    def _button(self, title, action, *, text="", symbol=None, color="#eaf0fa"):
+        button = QPushButton(text, self.bar)
+        button.setToolTip(title)
+        button.setAccessibleName(title)
+        button.setFixedSize(30, 30)
+        button.setCursor(Qt.PointingHandCursor)
+        if symbol:
+            button.setIcon(icon(symbol, color))
+            button.setIconSize(QSize(18, 18))
+        button.clicked.connect(action)
+        return button
+
+    def eventFilter(self, watched, event):
+        if watched is self.edit and event.type() == QEvent.FocusOut:
+            # QLineEdit clears its selection when the user clicks another control.
+            cursor = self.edit.cursorPosition()
+            anchor = self.edit.selectionStart()
+            if anchor == cursor:
+                anchor = self.edit.selectionEnd()
+            self._edit_selection = (anchor, cursor - anchor) if anchor >= 0 else None
+        if self.op and event.type() == QEvent.KeyPress:
+            modifiers = event.modifiers() & ~Qt.KeypadModifier
+            if modifiers == Qt.ShiftModifier:
+                # Qt reports either the base key or its shifted symbol, depending on layout.
+                if event.key() in (Qt.Key_Plus, Qt.Key_Equal):
+                    self._step_size(1)
+                    return True
+                if event.key() in (Qt.Key_Minus, Qt.Key_Underscore):
+                    self._step_size(-1)
+                    return True
+        return super().eventFilter(watched, event)
+
+    def _focus_edit(self):
+        if not self.edit.hasFocus():
+            self.edit.setFocus()
+            if self._edit_selection:
+                self.edit.setSelection(*self._edit_selection)
 
     def start_edit(self, op: TextEditOp, screen_rect: QRectF, scale: float):
         self.op = op
@@ -711,6 +761,7 @@ class InlineTextEditor(QWidget):
         self.spin_size.blockSignals(True)
         self.spin_size.setValue(op.font_size)
         self.spin_size.blockSignals(False)
+        self._sync_size_buttons()
 
         is_bold = bool(op.flags & 16)
         is_italic = bool(op.flags & 2)
@@ -718,7 +769,7 @@ class InlineTextEditor(QWidget):
         self.btn_italic.setChecked(is_italic)
 
         self.slider_bold.blockSignals(True)
-        self.slider_bold.setEnabled(is_bold)
+        self.weight_row.setVisible(is_bold)
         if is_bold:
             val = self._weight_to_slider(op.bold_weight) if op.bold_weight > 400 else 60
             self.slider_bold.setValue(val)
@@ -755,21 +806,29 @@ class InlineTextEditor(QWidget):
         vp_w = vp.width() if vp else 1000
         vp_h = vp.height() if vp else 800
 
-        # Keep the formatting actions reachable in a narrow split pane.
-        self.lbl_bold.setVisible(vp_w >= 365)
-        self.slider_bold.setFixedWidth(max(34, min(74, vp_w - 280)))
-        self.bar.layout().setSpacing(3 if vp_w < 335 else 6)
+        # Keep the arrows and actions at usable sizes in narrow split panes.
+        narrow = vp_w < 380
+        self.btn_done.setText("" if narrow else " Done")
+        self.btn_done.setFixedWidth(30 if narrow else 72)
+        self.controls.setDirection(QBoxLayout.TopToBottom if vp_w < 340 else QBoxLayout.LeftToRight)
+        # The bar can still be hidden when its first geometry is calculated.
+        self.action_layout.invalidate()
+        self.controls.invalidate()
+        self.bar.layout().invalidate()
         bar_sz = self.bar.sizeHint()
-        bar_w = max(bar_sz.width(), min(410, vp_w - 8))
-        bar_h = max(36, bar_sz.height())
+        bar_w, bar_h = bar_sz.width(), bar_sz.height()
         gap = 6
         ed_w = min(ed_w, max(130, vp_w - 8))
 
         edit_vx = max(4, min(int(self._anchor_rect.x()) - 4, max(4, vp_w - ed_w - 4)))
         edit_vy = max(4, min(int(self._anchor_rect.y()) - 4, max(4, vp_h - ed_h - 4)))
 
-        bar_vx = max(4, min(edit_vx, max(4, vp_w - bar_w - 4)))
-        if edit_vy - bar_h - gap >= 4:
+        # Anchor the arrows to the original line so repeated clicks stay on target.
+        bar_vx = max(4, min(int(self._anchor_rect.x()) - 4, vp_w - bar_w - 4))
+        # Expand the weight control away from the line being edited.
+        above = edit_vy - bar_h - gap >= 4
+        self.bar.layout().setDirection(QBoxLayout.BottomToTop if above else QBoxLayout.TopToBottom)
+        if above:
             bar_vy = edit_vy - bar_h - gap
         else:
             bar_vy = min(edit_vy + ed_h + gap, max(4, vp_h - bar_h - 4))
@@ -815,7 +874,7 @@ class InlineTextEditor(QWidget):
     def _on_bold_toggled(self):
         is_bold = self.btn_bold.isChecked()
         self.slider_bold.blockSignals(True)
-        self.slider_bold.setEnabled(is_bold)
+        self.weight_row.setVisible(is_bold)
         if is_bold and self.slider_bold.value() == 0:
             self.slider_bold.setValue(60)
         elif not is_bold:
@@ -826,7 +885,7 @@ class InlineTextEditor(QWidget):
 
     def _on_style_toggle(self):
         self._on_style_changed()
-        self.edit.setFocus()
+        self._focus_edit()
 
     def _on_bold_slider(self, value: int):
         if not self.op:
@@ -834,9 +893,18 @@ class InlineTextEditor(QWidget):
         self.lbl_bold.setText(str(value))
         self.op.bold_weight = self._slider_to_weight(value)
         self._on_style_changed()
-        self.edit.setFocus()
+        self._focus_edit()
+
+    def _step_size(self, direction):
+        self.spin_size.setValue(self.spin_size.value() + direction * self.spin_size.singleStep())
+        self._focus_edit()
+
+    def _sync_size_buttons(self):
+        self.btn_size_down.setEnabled(self.spin_size.value() > self.spin_size.minimum())
+        self.btn_size_up.setEnabled(self.spin_size.value() < self.spin_size.maximum())
 
     def _on_size_changed(self, size):
+        self._sync_size_buttons()
         if self.op:
             self.op.font_size = size
             self._on_style_changed()
@@ -868,9 +936,8 @@ class InlineTextEditor(QWidget):
 
     def _update_color_btn(self):
         c = self.op.color.name() if self.op else "#000000"
-        self.btn_color.setStyleSheet(
-            f"QPushButton {{ background-color: {c}; border: 1.5px solid #ffffff; border-radius: 10px; }}"
-        )
+        self.swatch.setStyleSheet(f"background: {c}; border: 1px solid #a5b4c9; border-radius: 2px;")
+        self.btn_color.setToolTip(f"Text color ({c})")
 
     def _pick_color(self):
         if not self.op:
@@ -881,7 +948,7 @@ class InlineTextEditor(QWidget):
             self.draftChanged.emit()
             self._update_color_btn()
             self._apply_editor_font()
-        self.edit.setFocus()
+        self._focus_edit()
 
     def _delete_span(self):
         if not self.op:

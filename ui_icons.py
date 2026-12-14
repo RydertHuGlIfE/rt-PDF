@@ -16,6 +16,11 @@ PATHS = {
     "back": "M20 12H4m7-7-7 7 7 7",
     "forward": "M4 12h16m-7-7 7 7-7 7",
     "up": "M12 20V4m-7 7 7-7 7 7",
+    "chevron_up": "M5 15l7-7 7 7",
+    "chevron_down": "M5 9l7 7 7-7",
+    "italic": "M10 4h10M4 20h10M15 4 9 20",
+    "trash": "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+    "check": "M4 12l5 5L20 6",
     "hidden": "M2 12Q12 -4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
 
     "save_as": "M10 20H3V3h14l4 4v3M7 3v6h9V3M13 18l6-6 3 3-6 6-4 1z",

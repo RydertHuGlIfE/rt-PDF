@@ -541,6 +541,78 @@ os._exit(0)
         self.assertTrue(page.get_drawings())
         self.assertIn("Unchanged neighbor", page.get_text())
 
+    def test_size_buttons_keep_selection_and_save_half_points(self):
+        editor = self.edit(95)
+        self.wait()
+        self.assertEqual(editor.spin_size.singleStep(), 0.5)
+        self.assertTrue(editor.bar.rect().contains(editor.btn_done.geometry()))
+        self.assertFalse(editor.weight_row.isVisible())
+        editor.edit.setSelection(8, -4)
+        for button, expected in [(editor.btn_size_up, 16.5), (editor.btn_size_down, 16),
+                                 (editor.btn_size_up, 16.5)]:
+            QTest.mouseClick(button, Qt.LeftButton)
+            self.assertEqual(editor.op.font_size, expected)
+            self.assertTrue(editor.edit.hasFocus())
+            self.assertEqual(editor.edit.selectedText(), " and")
+            self.assertEqual(editor.edit.cursorPosition(), 4)
+        QTest.mouseClick(editor.btn_bold, Qt.LeftButton)
+        self.assertTrue(editor.weight_row.isVisible())
+        self.assertEqual(editor.edit.selectedText(), " and")
+        self.assertEqual(editor.snapshot().font_size, 16.5)
+        QTest.mouseClick(editor.btn_done, Qt.LeftButton)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.assertFalse(self.v._undo_sources)
+        self.key(Qt.Key_Y, Qt.ControlModifier)
+        self.assertEqual(self.edit(95).spin_size.value(), 16.5)
+        self.key(Qt.Key_Return)
+        doc = self.saved()
+        span = next(s for b in doc[0].get_text("dict")["blocks"] for line in b["lines"]
+                    for s in line["spans"] if s["text"] == "Beta and gamma")
+        self.assertAlmostEqual(span["size"], 16.5)
+        self.assertTrue(span["flags"] & 16)
+
+    def test_shift_size_shortcuts_preserve_input_and_zoom(self):
+        editor = self.edit()
+        zoom = self.v.zoom
+        for key, expected in ((Qt.Key_Plus, 19), (Qt.Key_Equal, 19.5),
+                              (Qt.Key_Minus, 19), (Qt.Key_Underscore, 18.5)):
+            self.key(key, Qt.ShiftModifier)
+            self.assertEqual(editor.edit.selectedText(), "Alpha notes 1")
+            self.assertEqual(editor.spin_size.value(), expected)
+            self.assertEqual(editor.op.font_size, expected)
+            self.assertEqual(self.v.zoom, zoom)
+        self.key(Qt.Key_Escape)
+        self.assertFalse(self.v._undo_sources)
+        editor = self.edit(180, 40, tool=ToolType.TEXT_ADD)
+        QTest.keyClicks(editor.edit, "A-B")
+        editor.edit.setCursorPosition(1)
+        self.key(Qt.Key_Plus, Qt.ShiftModifier)
+        self.assertEqual(editor.op.font_size, 13.5)
+        QTest.keyClicks(editor.edit, "1")
+        self.assertEqual(editor.edit.text(), "A1-B")
+        editor.spin_size.setFocus()
+        self.key(Qt.Key_Minus, Qt.ShiftModifier)
+        self.assertEqual(editor.op.font_size, 13)
+        self.assertTrue(editor.edit.hasFocus())
+        self.key(Qt.Key_Escape)
+        self.assertFalse(self.v._undo_sources)
+
+    def test_font_size_limits_and_direct_entry(self):
+        editor = self.edit()
+        editor.spin_size.setFocus()
+        editor.spin_size.selectAll()
+        QTest.keyClicks(editor.spin_size, "21.5")
+        self.assertEqual(editor.op.font_size, 21.5)
+        QTest.keyClick(editor.spin_size, Qt.Key_Up)
+        self.assertEqual(editor.op.font_size, 22)
+        for size, button, key in ((6, editor.btn_size_down, Qt.Key_Minus),
+                                  (120, editor.btn_size_up, Qt.Key_Plus)):
+            editor.spin_size.setValue(size)
+            self.assertFalse(button.isEnabled())
+            self.key(key, Qt.ShiftModifier)
+            self.assertEqual(editor.op.font_size, size)
+        self.key(Qt.Key_Escape)
+
     def test_formatting_without_typing_and_reediting(self):
         e = self.edit()
         e.spin_size.setValue(23.5)

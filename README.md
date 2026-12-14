@@ -26,7 +26,7 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 
 ### 2. Sejda-Style In-PDF Text Editing
 - **Edit Existing PDF Text (`T`):** Hover over text in the PDF to highlight individual text spans, then click to edit text inline in-place.
-- **Floating Formatting Mini-Bar:** Adjust **font size (`pt`)**, **Bold**, **Italic**, **Text Color**, or **Delete (`Del`)** an entire span directly over the page.
+- **Floating formatting bar** — Use the down and up arrows to change font size by 0.5 pt, or type a size from 6 to 120 pt. Bold reveals a weight slider. Italic, text color and delete apply to the whole text span. Click **Done** or press `Enter` to apply the edit.
 - **Add New Text:** Click anywhere on any page with the **Add Text** tool to insert new text.
 - **Smart Background Blending:** Automatically samples surrounding page pixels so live previews and edits blend cleanly over white or tinted backgrounds without opaque artifacts.
 - **Linux Font Matching:** Uses `fontconfig` (`fc-match`) + Qt font registration with PDF Base-14 fallbacks so the inline editor and the saved PDF match closely.
@@ -112,6 +112,7 @@ Batches default to **ZIP archive**. Pick **Separate files** to save each result 
 | `F4` | Toggle Page Thumbnail Sidebar |
 | `F5` | Start or exit fullscreen presentation |
 | `Ctrl + B` *(while editing text)* | Toggle bold for the active text span |
+| `Shift` + `+` / `Shift` + `-` *(while editing text)* | Increase or decrease font size by 0.5 pt |
 | `Ctrl + S` | Save edits & annotations to PDF |
 | `Ctrl + Shift + S` | Save As |
 | `Ctrl + Z` / `Ctrl + Y` | Undo / Redo |
