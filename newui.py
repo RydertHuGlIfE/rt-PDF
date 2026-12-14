@@ -110,7 +110,7 @@ class MarkupPalette(QFrame):
         self.group = QButtonGroup(self)
         self.buttons = {}
         tools = (
-            (ToolType.HAND, "hand", "Pan / Scroll (Esc)"),
+            (ToolType.HAND, "hand", "Select text or pan blank space (Esc) · Middle-drag to pan"),
             (ToolType.TEXT_EDIT, "text_edit", "Edit PDF Text (T)"),
             (ToolType.TEXT_ADD, "text_add", "Add Text"),
             (ToolType.PEN, "pen", "Pen (P)"),
@@ -480,6 +480,7 @@ class FloatingBottomHud(QFrame):
         lay.addWidget(self.btn_prev)
 
         self.spin_page = QSpinBox()
+        self.spin_page.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.spin_page.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.spin_page.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.spin_page.setFixedWidth(40)

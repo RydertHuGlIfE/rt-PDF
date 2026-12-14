@@ -271,29 +271,24 @@ def protect_pdf(input_path: str, output_path: str, password: str):
     """Encrypts a PDF with AES-256."""
     if not password:
         raise ValueError("Password cannot be empty.")
-    reader = PdfReader(input_path)
-    writer = PdfWriter()
-    for page in reader.pages:
-        writer.add_page(page)
-    writer.encrypt(password, algorithm="AES-256")
-    with open(output_path, "wb") as f:
-        writer.write(f)
+    import pymupdf
+    with pymupdf.open(input_path) as doc:
+        if doc.needs_pass:
+            raise ValueError("Unlock the PDF before setting a new password.")
+        doc.save(output_path, encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                 user_pw=password, owner_pw=password)
     return output_path
 
 
 def unlock_pdf(input_path: str, output_path: str, password: str):
     """Removes password protection from an encrypted PDF."""
-    reader = PdfReader(input_path)
-    if reader.is_encrypted:
-        res = reader.decrypt(password)
-        if res == 0:
+    import pymupdf
+    with pymupdf.open(input_path) as doc:
+        if doc.needs_pass and not doc.authenticate(password):
             raise ValueError("Incorrect password.")
-    writer = PdfWriter()
-    for page in reader.pages:
-        writer.add_page(page)
-    with open(output_path, "wb") as f:
-        writer.write(f)
+        doc.save(output_path, encryption=pymupdf.PDF_ENCRYPT_NONE)
     return output_path
+
 
 def export_text(input_path, output_path, range_str=""):
     reader = PdfReader(input_path)

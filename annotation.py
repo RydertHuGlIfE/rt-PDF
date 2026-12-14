@@ -165,7 +165,8 @@ class AnnotationManager:
                         w = b.get("width", 2.0) if isinstance(b, dict) else 2.0
                         tool = ToolType.HIGHLIGHTER if opacity < 0.7 else ToolType.PEN
                         for stroke_pts in a.vertices:
-                            qpts = [QPointF(x, y) for x, y in stroke_pts]
+                            qpts = [QPointF(*(pymupdf.Point(x, y) * page.rotation_matrix))
+                                    for x, y in stroke_pts]
                             if len(qpts) > 1:
                                 s = AnnotationStroke(
                                     tool=tool, page_index=page_idx, points=qpts,
@@ -177,7 +178,7 @@ class AnnotationManager:
                         c = QColor.fromRgbF(colors[0], colors[1], colors[2])
                         b = a.border
                         w = b.get("width", 2.0) if isinstance(b, dict) else 2.0
-                        r = a.rect
+                        r = a.rect * page.rotation_matrix
                         qr = QRectF(r.x0, r.y0, r.width, r.height)
                         s = AnnotationStroke(
                             tool=ToolType.RECTANGLE, page_index=page_idx, rect=qr,
@@ -202,7 +203,6 @@ class AnnotationManager:
                     if annot.type[0] in (
                         pymupdf.PDF_ANNOT_INK,
                         pymupdf.PDF_ANNOT_SQUARE,
-                        pymupdf.PDF_ANNOT_FREE_TEXT,
                     ):
                         page.delete_annot(annot)
 
@@ -216,7 +216,8 @@ class AnnotationManager:
                 for s in strokes:
                     r, g, b = s.color.redF(), s.color.greenF(), s.color.blueF()
                     if s.tool in (ToolType.PEN, ToolType.HIGHLIGHTER) and len(s.points) > 1:
-                        pts = [(p.x(), p.y()) for p in s.points]
+                        pts = [tuple(pymupdf.Point(p.x(), p.y()) * page.derotation_matrix)
+                               for p in s.points]
                         annot = page.add_ink_annot([pts])
                         annot.set_colors(stroke=(r, g, b))
                         annot.set_border(width=s.width)
@@ -227,7 +228,7 @@ class AnnotationManager:
                             s.rect.x(), s.rect.y(),
                             s.rect.x() + s.rect.width(), s.rect.y() + s.rect.height(),
                         )
-                        annot = page.add_rect_annot(rect)
+                        annot = page.add_rect_annot(rect * page.derotation_matrix)
                         annot.set_colors(stroke=(r, g, b))
                         annot.set_border(width=s.width)
                         annot.set_opacity(s.opacity)

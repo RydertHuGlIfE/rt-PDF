@@ -1,11 +1,12 @@
+from collections import deque
 import sys
 import os
 
 from PySide6.QtCore import Qt, Signal, QEvent, QSettings, QPoint, QSize
-from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor
+from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QFileDialog, QMessageBox,
-    QStackedWidget, QSplitter, QWidget, QVBoxLayout, QHBoxLayout,
+    QSplitter, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QSpinBox, QTabBar,
     QToolButton, QListWidget, QListWidgetItem, QStyle
 )
@@ -15,6 +16,7 @@ from homepage import HomePage, FilenameLabel
 from toolkit import ToolPage, TOOLS
 from smooth_pdf import SmoothPdfViewer
 from presentation import Presentation
+from workspace import Workspace
 from annotation import ToolType
 from sidebar import ThumbnailSidebar
 from newui import DrawboardToolRail, ToolPopover, RadialToolbar
@@ -47,6 +49,9 @@ class ViewerPage(QWidget):
             QWidget#Header {{
                 background-color: {SURFACE};
                 border-bottom: 1px solid {BORDER};
+            }}
+            QWidget#Header[activePane="true"] {{
+                border-bottom: 2px solid #528ef1;
             }}
             QLabel#HeaderTitle {{
                 color: {TEXT_PRIMARY};
@@ -104,7 +109,6 @@ class ViewerPage(QWidget):
 
         self.doc_title = FilenameLabel("Untitled", self)
         self.doc_title.setObjectName("HeaderTitle")
-        h_layout.addSpacing(8)
         h_layout.addWidget(self.doc_title, 1)
 
         def divider():
@@ -114,6 +118,7 @@ class ViewerPage(QWidget):
             h_layout.addWidget(line)
 
         self.view_buttons = []
+        self._header_mode = None
 
         def view_button(symbol, label, tip, toggle=True):
             button = QToolButton()
@@ -137,6 +142,7 @@ class ViewerPage(QWidget):
             self.view_buttons.append(button)
             return button
 
+        self.btn_find = view_button("find", "Find", "Find in PDF (Ctrl+F)", toggle=False)
         self.btn_dark = view_button("dark", "Dark pages", "Invert page colors for reading")
         self.btn_spread = view_button("spread", "Two pages", "View two pages side by side")
         self.btn_present = view_button("present", "Present", "Fullscreen presentation (F5)", toggle=False)
@@ -184,6 +190,9 @@ class ViewerPage(QWidget):
         viewer_layout.setContentsMargins(0, 0, 0, 0)
         viewer_layout.setSpacing(0)
         viewer_layout.addWidget(self.header, 0)
+        self.find_bar = self.viewer.find_bar
+        viewer_layout.addWidget(self.find_bar)
+        self.btn_find.clicked.connect(self.find_bar.open)
 
         self.workspace = workspace = QWidget(self.viewer_page)
         ws_layout = QHBoxLayout(workspace)
@@ -240,8 +249,29 @@ class ViewerPage(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.adjust_header(self.width())
+
+    def adjust_header(self, width):
+        compact = width < 730
+        narrow = width < 560
+        mode = (compact, narrow, width >= 830, width >= 1150)
+        if self._header_mode == mode:
+            return
+        self._header_mode = mode
+        self.header.layout().setSpacing(1 if narrow else 6)
+        margin = 4 if narrow else 12
+        self.header.layout().setContentsMargins(margin, 0, margin, 0)
+        self.btn_sidebar.setFixedWidth(30 if narrow else 38)
+        for button, label, symbol in ((self.btn_open, "Open", "open"), (self.btn_save_as, "Save As", "save_as")):
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.setText("" if compact else label)
+            button.setIcon(icon(symbol) if compact else QIcon())
+            button.setStyleSheet("padding: 5px;" if compact else "")
         for button in self.view_buttons:
-            show_label = self.width() >= 1080 or (self.width() >= 830 and button is self.btn_present)
+            button.setMinimumWidth(30 if narrow else 34)
+            button.setMaximumWidth(30 if narrow else 180)
+            show_label = width >= 1150 or (width >= 830 and button is self.btn_present)
             button.setToolButtonStyle(
                 Qt.ToolButtonStyle.ToolButtonTextBesideIcon if show_label
                 else Qt.ToolButtonStyle.ToolButtonIconOnly
@@ -255,6 +285,7 @@ class ViewerPage(QWidget):
         slides = Presentation(self.viewer)
         self.viewer.stop_scrolling()
         slides.showFullScreen()
+        slides.setFocus()
 
     def _set_sidebar(self, visible):
         self.sidebar.setVisible(visible)
@@ -343,6 +374,8 @@ class PDFReader(QMainWindow):
     def __init__(self):
         super().__init__()
 
+        self.closed_tabs = deque(maxlen=20)
+        self.recent_views = []
         self.setWindowTitle("rt-PDF")
         self.resize(1200, 780)
         self.setAcceptDrops(True)
@@ -422,6 +455,18 @@ class PDFReader(QMainWindow):
         add.clicked.connect(self.new_tab)
         strip.addWidget(add)
         strip.addStretch()
+        self.btn_split = QPushButton(icon("compare"), "Split view")
+        self.btn_split.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_split.setToolTip("Compare with the last viewed PDF or open a second file")
+        self.btn_split.setCheckable(True)
+        self.btn_split.setStyleSheet("""
+            QPushButton { background: #242c3a; color: #dee8fa; border: 1px solid #35435a;
+                          border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+            QPushButton:hover { background: #354760; }
+            QPushButton:checked { background: #223c67; border-color: #3967ac; }
+        """)
+        self.btn_split.clicked.connect(self.toggle_split)
+        strip.addWidget(self.btn_split)
         root.addLayout(strip)
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -444,7 +489,9 @@ class PDFReader(QMainWindow):
         self.tab_divider.setFixedWidth(1)
         self.tab_divider.setStyleSheet("background: #3c414d;")
         body.addWidget(self.tab_divider)
-        self.pages = QStackedWidget()
+        self.pages = Workspace()
+        self.pages.paneFocused.connect(self.tabbar.setCurrentIndex)
+        self.pages.splitChanged.connect(self._split_changed)
         body.addWidget(self.pages, 1)
         root.addLayout(body, 1)
         self.vertical_action.toggled.connect(self._set_vertical_tabs)
@@ -456,6 +503,7 @@ class PDFReader(QMainWindow):
         self.new_tab()
 
         self._bind_action("New tab", "Ctrl+T", self.new_tab)
+        self._bind_action("Reopen closed tab", "Ctrl+Shift+T", self.reopen_tab)
         self._bind_action("Close tab", "Ctrl+W", lambda: self.close_tab(self.tabbar.currentIndex()))
         self._bind_action("Open PDF", "Ctrl+O", self.open_pdf_in_current_tab)
         for i in range(9):
@@ -465,6 +513,7 @@ class PDFReader(QMainWindow):
                 lambda checked=False, idx=i: self.tabbar.setCurrentIndex(idx),
             )
         for name, seq, slot in (
+            ("Find", "Ctrl+F", lambda page: page.find_bar.open()),
             ("Present", "F5", lambda page: page.present()),
             ("Pages", "F4", lambda page: page.btn_sidebar.click()),
             ("Save", "Ctrl+S", lambda page: self.save_document(page)),
@@ -588,6 +637,37 @@ class PDFReader(QMainWindow):
         page.pdfsCreated.connect(self._remember_files)
         self._insert(page, TOOLS[tool][0])
 
+    def _mark_active_pane(self):
+        for page in self.recent_views:
+            active = page in self.pages.pair and page is self.pages.currentWidget()
+            if bool(page.header.property("activePane")) != active:
+                page.header.setProperty("activePane", active)
+                page.header.style().unpolish(page.header)
+                page.header.style().polish(page.header)
+                page.header.update()
+
+    def _split_changed(self, active):
+        self._mark_active_pane()
+        self.btn_split.setChecked(active)
+        self.btn_split.setText("Exit split" if active else "Split view")
+
+    def toggle_split(self):
+        if self.pages.pair:
+            self.pages.unsplit()
+            return
+        current = self.pages.currentWidget()
+        if not isinstance(current, ViewerPage):
+            self.btn_split.setChecked(False)
+            return
+        other = next((page for page in self.recent_views if page is not current), None)
+        if other is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Compare with PDF", "", "PDF files (*.pdf)")
+            if not path or not self.open_document(path):
+                self.btn_split.setChecked(False)
+                return
+            other = current
+        self.pages.split(other)
+
     def switch_tab(self, index):
         if index < 0 or index >= self.pages.count():
             return
@@ -596,13 +676,43 @@ class PDFReader(QMainWindow):
             self.vertical_tabs.setCurrentRow(index)
         widget = self.pages.currentWidget()
         self.setWindowTitle(f"{self.tabbar.tabText(index)} · rt-PDF")
+        self.btn_split.setVisible(isinstance(widget, ViewerPage))
         if isinstance(widget, ViewerPage):
-            widget.viewer.viewport().setFocus()
+            if widget in self.recent_views:
+                self.recent_views.remove(widget)
+            self.recent_views.insert(0, widget)
+            self._mark_active_pane()
+            focus = QApplication.focusWidget()
+            if not focus or not widget.isAncestorOf(focus):
+                widget.viewer.setFocus()
         elif isinstance(widget, HomePage):
             widget.refresh_recent_files()
 
-    def close_tab(self, index):
-        if index < 0:
+    def reopen_tab(self):
+        if not self.closed_tabs:
+            self.statusBar().showMessage("No closed tabs to reopen", 2000)
+            return
+        kind, value = self.closed_tabs.pop()
+        if kind == "home":
+            self.new_tab()
+        elif kind == "tool":
+            self.open_tool(value)
+        else:
+            path, index, zoom, dark, spread, sidebar = value
+            if not os.path.isfile(path):
+                self.statusBar().showMessage("File no longer available — " + path, 4000)
+                return
+            page = self.open_document(path)
+            if page:
+                page.btn_dark.setChecked(dark)
+                page.btn_spread.setChecked(spread)
+                page.btn_sidebar.setChecked(sidebar)
+                if zoom is not None:
+                    page.viewer.set_zoom(zoom)
+                page.viewer.scroll_to_page(min(index, page.viewer.doc.pageCount() - 1), animate=False)
+
+    def close_tab(self, index, *, remember=True):
+        if index < 0 or index >= self.pages.count():
             return
         widget = self.pages.widget(index)
         if isinstance(widget, ViewerPage):
@@ -617,6 +727,19 @@ class PDFReader(QMainWindow):
                 )
                 if reply != QMessageBox.StandardButton.Discard:
                     return
+            self.recent_views.remove(widget)
+        if remember:
+            if isinstance(widget, ViewerPage):
+                v = widget.viewer
+                sidebar = widget.sidebar_before_split if widget in self.pages.pair else widget.btn_sidebar.isChecked()
+                self.closed_tabs.append(("pdf", (
+                    v.current_pdf_path, v.current_page, None if v.fit_mode else v.zoom,
+                    v.dark_pages, v.columns == 2, sidebar,
+                )))
+            elif isinstance(widget, ToolPage):
+                self.closed_tabs.append(("tool", widget.tool))
+            else:
+                self.closed_tabs.append(("home", None))
         self.vertical_tabs.blockSignals(True)
         self.vertical_tabs.takeItem(index)
         self.pages.removeWidget(widget)
@@ -657,9 +780,10 @@ class PDFReader(QMainWindow):
         idx = self.pages.indexOf(old) if isinstance(old, HomePage) else None
         self._insert(page, os.path.basename(path), idx)
         if isinstance(old, HomePage):
-            self.close_tab(self.pages.indexOf(old))
+            self.close_tab(self.pages.indexOf(old), remember=False)
         self._document_title(page, False)
         self._remember_files([path])
+        return page
 
     def _document_title(self, page, dirty):
         idx = self.pages.indexOf(page)

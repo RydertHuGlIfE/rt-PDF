@@ -9,7 +9,10 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 ## Key Features
 
 ### 1. Smooth Viewing & Navigation
-- **Grab to scroll:** Drag with the left mouse button in Pan mode, or hold the middle mouse button while using a markup tool.
+- **Select and copy** — In the hand tool, drag across text and press `Ctrl+C`. Drag on blank space to pan, or use the middle mouse button anywhere. Drag toward the top or bottom edge to scroll while selecting.
+- **Find** — Press `Ctrl+F` to search the current PDF, including pending text edits. Use `Enter` and `Shift+Enter` to cycle through matches. Press `Esc` to dismiss the search bar. Both search and selection require a text layer.
+- **Split view** — Click **Split view** to compare the two most recently viewed PDFs. If only one is open, choose a second file. Drag the divider to resize the panes. Each has independent navigation, search and editing. The blue line marks the active pane for keyboard shortcuts. Click **Exit split** to return to the active tab.
+- **Reopen closed tabs** — `Ctrl+Shift+T` restores the most recently closed tab. The app keeps up to 20 entries per session. PDFs reopen from disk with their page, zoom and reading modes. Discarded edits stay discarded. Tool tabs reopen with a fresh form.
 - **60 FPS Smooth Scrolling:** Exponentially damped scrolling for both mouse wheel and high-precision touchpads (toggle with **Smooth** in the viewer header).
 - **Precision Zoom:** `Ctrl + Scroll`, pinch-to-zoom native gestures, toolbar HUD zoom (`25%` – `500%`, lower if needed to fit two pages), and instant **Fit to Width** (`Ctrl+0`).
 - **Floating Bottom HUD:** Compact floating pill over the bottom-center of the canvas for page jumping, previous/next page stepping, and zoom control.
@@ -74,6 +77,10 @@ Tool forms, file pickers, and results each stay inside their tool tab. You can s
 | `R` | Rectangle tool |
 | `A` | Toggle Stroke / Color Properties Popover |
 | `Ctrl + T` / `Ctrl + W` | Open or close a workspace tab |
+| `Ctrl + Shift + T` | Reopen the last closed tab |
+| `Ctrl + F` | Find text in the active PDF |
+| `Enter` / `Shift + Enter` *(in Find)* | Next or previous match |
+| `Ctrl + C` | Copy selected text |
 | `Alt + 1…9` | Switch to a tab |
 | `F4` | Toggle Page Thumbnail Sidebar |
 | `F5` | Start or exit fullscreen presentation |

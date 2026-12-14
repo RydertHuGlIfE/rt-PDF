@@ -1,6 +1,7 @@
 """
 text_editor.py - Sejda-style In-PDF Text Editing Engine & Inline Overlay
 """
+from array import array
 import glob
 import hashlib
 import os
@@ -14,7 +15,7 @@ from PySide6.QtCore import Qt, QPointF, QRectF, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion, QShortcut
 from PySide6.QtWidgets import (
     QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QSlider, QSpinBox, QWidget
+    QSlider, QDoubleSpinBox, QWidget
 )
 
 pymupdf.TOOLS.set_small_glyph_heights(True)
@@ -242,6 +243,8 @@ class TextSpanInfo:
     flags: int
     color: QColor
     embedded_face: Optional[EmbeddedFace] = None
+    edges: Optional[array] = None
+    vertical: bool = False
 
 
 @dataclass
@@ -286,6 +289,7 @@ class TextEditOp:
 
 class TextEditManager:
     def __init__(self):
+        self.rotations = {}
         self.pdf_spans: Dict[int, List[TextSpanInfo]] = {}
         self.edits: Dict[int, Dict[str, TextEditOp]] = {}
         self.undo_stack: List[Tuple[int, str, Optional[TextEditOp], Optional[TextEditOp]]] = []
@@ -294,6 +298,7 @@ class TextEditManager:
 
     def load_from_pdf(self, path: str):
         self.pdf_spans.clear()
+        self.rotations.clear()
         self.edits.clear()
         self.undo_stack.clear()
         self.redo_stack.clear()
@@ -307,15 +312,23 @@ class TextEditManager:
                 font_refs = {}
                 for xref, _, _, name, *_ in page.get_fonts():
                     font_refs.setdefault(_pdf_font_key(name), set()).add(xref)
-                d = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+                self.rotations[p_idx] = page.rotation_matrix
+                d = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
                 for b_i, block in enumerate(d.get("blocks", [])):
                     if block.get("type") != 0:
                         continue
                     for l_i, line in enumerate(block.get("lines", [])):
                         for s_i, sp in enumerate(line.get("spans", [])):
-                            txt = sp.get("text", "")
+                            chars = sp["chars"]
+                            txt = "".join(ch["c"] for ch in chars)
                             if not txt.strip():
                                 continue
+                            dx, dy = line["dir"]
+                            vertical = abs(dy) > abs(dx)
+                            axis = int(vertical)
+                            edge = axis + (2 if (dy if vertical else dx) < 0 else 0)
+                            edges = array("f", (ch["bbox"][edge] for ch in chars))
+                            edges.append(chars[-1]["bbox"][edge ^ 2])
                             x0, y0, x1, y1 = sp["bbox"]
                             ox, oy = sp["origin"]
                             name = sp.get("font", "Helvetica")
@@ -339,7 +352,7 @@ class TextEditManager:
                                 font_size=float(sp.get("size", 12.0)),
                                 flags=sp_flags,
                                 color=_int_to_qcolor(int(sp.get("color", 0))),
-                                embedded_face=face,
+                                embedded_face=face, edges=edges, vertical=vertical,
                             ))
                 self.pdf_spans[p_idx] = spans
             doc.close()
@@ -352,7 +365,7 @@ class TextEditManager:
             cache[xref] = None
             try:
                 _, kind, _, data = doc.extract_font(xref)
-                if data and kind in {"ttf", "otf", "cff"}:
+                if data and kind in {"ttf", "otf", "cff", "cid"}:
                     cache[xref] = EmbeddedFace(data)
             except (ValueError, RuntimeError):
                 pass
@@ -399,8 +412,18 @@ class TextEditManager:
     def commit_edit(self, op: TextEditOp) -> bool:
         page_dict = self.edits.setdefault(op.page_index, {})
         prev = page_dict.get(op.span_id)
-        if not op.is_new and prev is None and op.new_text == op.orig_text and op.flags == op.original_flags:
-            return False
+        # A change can affect formatting alone, including on a previously edited span.
+        if prev is not None:
+            if (prev.new_text, prev.flags, prev.font_size, prev.color, prev.bold_weight) == (
+                    op.new_text, op.flags, op.font_size, op.color, op.bold_weight):
+                return False
+        elif not op.is_new:
+            original = next((sp for sp in self.pdf_spans.get(op.page_index, [])
+                             if sp.span_id == op.span_id), None)
+            if (original and op.new_text == original.text and op.flags == original.flags
+                    and op.font_size == original.font_size and op.color == original.color
+                    and op.bold_weight == (700 if original.flags & 16 else 400)):
+                return False
         if op.is_new and prev is None and not op.new_text.strip():
             return False
         page_dict[op.span_id] = op
@@ -564,7 +587,7 @@ class InlineTextEditor(QWidget):
             }
             QPushButton:hover { background-color: #27272a; }
             QPushButton:checked { background-color: #3b82f6; color: #ffffff; }
-            QSpinBox {
+            QDoubleSpinBox {
                 background: #27272a;
                 color: #ffffff;
                 border: 1px solid #3f3f46;
@@ -609,11 +632,12 @@ class InlineTextEditor(QWidget):
         bl.setContentsMargins(8, 4, 8, 4)
         bl.setSpacing(6)
 
-        self.spin_size = QSpinBox(self.bar)
+        self.spin_size = QDoubleSpinBox(self.bar)
+        self.spin_size.setDecimals(1)
         self.spin_size.setRange(6, 120)
         self.spin_size.setSuffix("pt")
-        self.spin_size.setFixedWidth(64)
-        self.spin_size.valueChanged.connect(self._on_style_changed)
+        self.spin_size.setFixedWidth(82)
+        self.spin_size.valueChanged.connect(self._on_size_changed)
         bl.addWidget(self.spin_size)
 
         self.btn_bold = QPushButton("B", self.bar)
@@ -684,7 +708,7 @@ class InlineTextEditor(QWidget):
         self._anchor_rect = QRectF(screen_rect)
 
         self.spin_size.blockSignals(True)
-        self.spin_size.setValue(max(6, round(op.font_size)))
+        self.spin_size.setValue(op.font_size)
         self.spin_size.blockSignals(False)
 
         is_bold = bool(op.flags & 16)
@@ -722,11 +746,6 @@ class InlineTextEditor(QWidget):
         if not self.op:
             return
 
-        bar_sz = self.bar.sizeHint()
-        bar_w = max(bar_sz.width(), 410)
-        bar_h = max(36, bar_sz.height())
-        gap = 6
-
         fm = QFontMetrics(self.edit.font())
         ed_w = max(130, int(self._anchor_rect.width()) + 32, fm.horizontalAdvance(self.edit.text()) + 28)
         ed_h = max(24, int(self._anchor_rect.height()) + 8, fm.height() + 8)
@@ -735,6 +754,14 @@ class InlineTextEditor(QWidget):
         vp_w = vp.width() if vp else 1000
         vp_h = vp.height() if vp else 800
 
+        # Keep the formatting actions reachable in a narrow split pane.
+        self.lbl_bold.setVisible(vp_w >= 365)
+        self.slider_bold.setFixedWidth(max(34, min(74, vp_w - 280)))
+        self.bar.layout().setSpacing(3 if vp_w < 335 else 6)
+        bar_sz = self.bar.sizeHint()
+        bar_w = max(bar_sz.width(), min(410, vp_w - 8))
+        bar_h = max(36, bar_sz.height())
+        gap = 6
         ed_w = min(ed_w, max(130, vp_w - 8))
 
         edit_vx = max(4, min(int(self._anchor_rect.x()) - 4, max(4, vp_w - ed_w - 4)))
@@ -807,10 +834,14 @@ class InlineTextEditor(QWidget):
         self._on_style_changed()
         self.edit.setFocus()
 
+    def _on_size_changed(self, size):
+        if self.op:
+            self.op.font_size = size
+            self._on_style_changed()
+
     def _on_style_changed(self):
         if not self.op:
             return
-        self.op.font_size = float(self.spin_size.value())
         if self.btn_bold.isChecked():
             self.op.flags |= 16
             self.op.bold_weight = self._slider_to_weight(self.slider_bold.value())
@@ -862,7 +893,7 @@ class InlineTextEditor(QWidget):
             return
         self.op.new_text = self.edit.text()
         fm = QFontMetrics(self.edit.font())
-        pt_w = max(self.op.orig_bbox.width(), fm.horizontalAdvance(self.op.new_text) / self._scale)
+        pt_w = max(1.0, fm.horizontalAdvance(self.op.new_text) / self._scale)
         pt_h = max(self.op.orig_bbox.height(), self.op.font_size * 1.2)
         self.op.hit_bbox = QRectF(
             self.op.origin.x(),

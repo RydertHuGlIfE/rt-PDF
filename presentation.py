@@ -11,6 +11,7 @@ class Presentation(QDialog):
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.viewer = viewer
         self.page = viewer.current_page
         self.count = viewer.doc.pageCount()
@@ -100,7 +101,7 @@ class Presentation(QDialog):
         self._show_controls()
 
     def mousePressEvent(self, event):
-        if self.controls.isVisible() and self.controls.geometry().contains(event.pos()):
+        if self.controls.isVisible() and self.controls.geometry().contains(event.position().toPoint()):
             return
         if event.button() == Qt.MouseButton.LeftButton:
             self._go(self.page + 1)
@@ -132,3 +133,5 @@ class Presentation(QDialog):
         if self.page != self.viewer.current_page:
             self.viewer.scroll_to_page(self.page, animate=False)
         super().done(result)
+        self.viewer.window().activateWindow()
+        self.viewer.setFocus()

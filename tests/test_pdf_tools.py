@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pymupdf
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
@@ -29,7 +30,7 @@ class PdfToolsTest(unittest.TestCase):
             page.replace_contents(content)
             if i == 1:
                 page.rotate(90)
-        writer.add_outline_item("Lecture", 0)
+        writer.add_outline_item(title="Lecture", page_number=0)
         writer.write(self.source)
 
     def test_presets_keep_searchable_pages_and_outline(self):
@@ -89,6 +90,83 @@ class PdfToolsTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             run_job("text", [self.source], notes, {"range_str": "1"})
         self.assertEqual(notes.read_text(encoding="utf-8"), text)
+
+    def test_merge_split_modes_and_page_order(self):
+        merged = self.folder / "merged.pdf"
+        run_job("merge", [self.source, self.source], merged, {})
+        self.assertEqual(len(PdfReader(merged).pages), 6)
+        for i, (options, counts) in enumerate((
+                ({"split_at": 2}, [2, 4]),
+                ({"cut_points": [1, 3, 5]}, [1, 2, 2, 1]),
+                ({"ranges": [(2, 3), (4, 6)]}, [2, 3]),
+                ({}, [1] * 6))):
+            folder = self.folder / str(i)
+            folder.mkdir()
+            result = run_job("split", [merged], folder, options)
+            outputs = [PdfReader(path) for path in result["paths"]]
+            self.assertEqual([len(doc.pages) for doc in outputs], counts)
+            first = 2 if "ranges" in options else 1
+            self.assertIn(f"Slide {first}", outputs[0].pages[0].extract_text())
+
+    def test_extract_delete_rotate_and_overwrite(self):
+        out = self.folder / "pages.pdf"
+        for mode, selected in (("extract", [1, 3]), ("delete", [2])):
+            run_job("pages", [self.source], out, {"mode": mode, "range_str": "1,3"},
+                    replace_existing=out.exists())
+            self.assertEqual([page.extract_text().strip() for page in PdfReader(out).pages],
+                             [f"Slide {n}" for n in selected])
+        with self.assertRaises(ValueError):
+            run_job("pages", [self.source], out, {"mode": "delete", "range_str": "1-3"}, True)
+        self.assertEqual(len(PdfReader(out).pages), 1)
+        for angle in (90, 180, 270):
+            run_job("rotate", [self.source], out, {"range_str": "1,3", "angle": angle}, True)
+            self.assertEqual([page.rotation for page in PdfReader(out).pages], [angle, 90, angle])
+
+    def test_image_exports_and_conversion(self):
+        paths = []
+        for fmt, dpi in (("png", 96), ("jpg", 150), ("png", 300)):
+            folder = self.folder / str(dpi)
+            folder.mkdir()
+            result = run_job("images", [self.source], folder,
+                             {"fmt": fmt, "dpi": dpi, "range_str": "2"})
+            self.assertEqual(len(result["paths"]), 1)
+            path = result["paths"][0]
+            with Image.open(path) as img:
+                self.assertEqual(img.format, "JPEG" if fmt == "jpg" else "PNG")
+                self.assertAlmostEqual(img.width, 300*dpi/72, delta=1)
+                self.assertAlmostEqual(img.height, 500*dpi/72, delta=1)
+            paths.append(path)
+        for ext in ("bmp", "webp"):
+            image = self.folder / ("slide." + ext)
+            Image.new("RGB", (48, 32), "red").save(image)
+            paths.append(str(image))
+        out = self.folder / "converted.pdf"
+        run_job("convert", paths, out, {})
+        self.assertEqual(len(PdfReader(out).pages), len(paths))
+
+    def test_protect_and_unlock(self):
+        secure = self.folder / "locked.pdf"
+        original = self.folder / "unlocked.pdf"
+        run_job("security", [self.source], secure, {"protect": True, "password": "sample"})
+        with pymupdf.open(secure) as doc:
+            self.assertTrue(doc.needs_pass)
+            self.assertTrue(doc.authenticate("sample"))
+            self.assertRegex(doc.metadata["encryption"], "256.*AES|AES.*256")
+        with self.assertRaises(ValueError):
+            run_job("security", [secure], original, {"protect": False, "password": "invalid"})
+        self.assertFalse(original.exists())
+        run_job("security", [secure], original, {"protect": False, "password": "sample"})
+        reader = PdfReader(original)
+        self.assertFalse(reader.is_encrypted)
+        self.assertIn("Slide 3", reader.pages[2].extract_text())
+
+    def test_four_slide_handout(self):
+        out = self.folder / "four.pdf"
+        run_job("handout", [self.source], out, {"per_sheet": 4})
+        doc = PdfReader(out)
+        self.assertEqual(len(doc.pages), 1)
+        for i in range(1, 4):
+            self.assertIn(f"Slide {i}", doc.pages[0].extract_text())
 
     def test_split_collision_preserves_existing_file(self):
         existing = self.folder / "lecture_page_2.pdf"

@@ -1,0 +1,231 @@
+"""Text positions shared by Find and mouse selection, in PDF points."""
+from bisect import bisect_right
+from dataclasses import dataclass
+from typing import Sequence
+import re
+
+from PySide6.QtCore import Qt, QTimer, QRectF
+from PySide6.QtGui import QFontMetricsF, QTransform, QShortcut
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton
+
+from text_editor import build_edit_font
+from ui_icons import icon
+
+
+@dataclass
+class Run:
+    start: int
+    box: QRectF
+    edges: Sequence[float]
+    vertical: bool
+
+    def bounds(self, start, end):
+        a = self.edges[max(0, start - self.start)]
+        b = self.edges[min(len(self.edges) - 1, end - self.start)]
+        box = QRectF(self.box)
+        if self.vertical:
+            box.setTop(min(a, b))
+            box.setBottom(max(a, b))
+        else:
+            box.setLeft(min(a, b))
+            box.setRight(max(a, b))
+        return box
+
+
+class PageText:
+    def __init__(self, manager, page):
+        rotation = manager.rotations.get(page)
+        self.transform = QTransform(*rotation) if rotation is not None else QTransform()
+        self.runs = []
+        self.text = ""
+        edits = manager.edits.get(page, {})
+        last_line = None
+        for span in manager.pdf_spans.get(page, []):
+            line = span.span_id.rsplit(":", 1)[0]
+            if span.span_id in edits:
+                self._edited(edits[span.span_id], line != last_line)
+            else:
+                self._append(span.text, span.bbox, span.edges, span.vertical, line != last_line)
+            last_line = line
+        for op in edits.values():
+            if op.is_new:
+                self._edited(op, True)
+        self.starts = [run.start for run in self.runs]
+
+    def _edited(self, op, newline):
+        if not op.new_text:
+            return
+        metrics = QFontMetricsF(build_edit_font(op, 100))
+        x = op.origin.x()
+        edges = [x]
+        for char in op.new_text:
+            x += metrics.horizontalAdvance(char) * op.font_size / 100
+            edges.append(x)
+        box = QRectF(op.hit_bbox)
+        box.setRight(x)
+        self._append(op.new_text, box, edges, False, newline)
+
+    def _append(self, text, box, edges, vertical, newline):
+        if self.runs:
+            if newline:
+                self.text += "\n"
+            elif (not self.text[-1].isspace() and not text[0].isspace()
+                  and box.left() - self.runs[-1].box.right() > box.height() * 0.12):
+                self.text += " "
+        self.runs.append(Run(len(self.text), box, edges, vertical))
+        self.text += text
+
+    def position(self, point, nearest=False):
+        """Find the insertion point closest to a drag endpoint."""
+        point = self.transform.inverted()[0].map(point)
+        best = None
+        distance = float("inf")
+        for run in self.runs:
+            r = run.box
+            dx = max(0, r.left() - point.x(), point.x() - r.right())
+            dy = max(0, r.top() - point.y(), point.y() - r.bottom())
+            if not nearest and (dx > 2 or dy > 2):
+                continue
+            score = dx + 4 * dy if not run.vertical else dy + 4 * dx
+            if score < distance:
+                best, distance = run, score
+                if not score:
+                    break
+        if best is None:
+            return None
+        if nearest and not best.vertical:
+            if point.y() < best.box.top() - 2:
+                return best.start
+            if point.y() > best.box.bottom() + 2:
+                return best.start + len(best.edges) - 1
+        coord = point.y() if best.vertical else point.x()
+        return best.start + min(range(len(best.edges)), key=lambda i: abs(coord - best.edges[i]))
+
+    def rectangles(self, start, end):
+        i = max(0, bisect_right(self.starts, start) - 1)
+        while i < len(self.runs) and self.runs[i].start < end:
+            run = self.runs[i]
+            if run.start + len(run.edges) - 1 > start:
+                yield self.transform.mapRect(run.bounds(start, end))
+            i += 1
+
+
+class FindBar(QFrame):
+    def __init__(self, viewer):
+        super().__init__()
+        self.viewer = viewer
+        self.setObjectName("FindBar")
+        self.setStyleSheet("""
+            #FindBar { background: #171a21; border-bottom: 1px solid #303440; }
+            QLineEdit { color: #f2f5fa; background: #101319; border: 1px solid #475976;
+                        border-radius: 6px; padding: 5px 9px; }
+            QLineEdit:focus { border-color: #558fff; }
+            QLabel { color: #bcc9db; font-size: 12px; }
+            QPushButton { color: #e1ecff; background: #282f3c; border: none;
+                          border-radius: 6px; font-size: 16px; }
+            QPushButton:hover { background: #3b5073; }
+            QPushButton:disabled { color: #727885; }
+        """)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 6, 10, 6)
+        self.input = QLineEdit()
+        self.input.setPlaceholderText("Find in PDF")
+        self.input.setClearButtonEnabled(True)
+        self.input.addAction(icon("find"), QLineEdit.ActionPosition.LeadingPosition)
+        layout.addWidget(self.input, 1)
+        self.counter = QLabel()
+        layout.addWidget(self.counter)
+
+        def button(label, tip, fn):
+            btn = QPushButton(label)
+            btn.setToolTip(tip)
+            btn.setAccessibleName(tip)
+            btn.setFixedSize(28, 28)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(fn)
+            layout.addWidget(btn)
+            return btn
+
+        self.prev = button("↑", "Previous match (Shift+Enter)", lambda: self.step(-1))
+        self.next = button("↓", "Next match (Enter)", lambda: self.step(1))
+        button("×", "Close search (Esc)", self.dismiss)
+        for key, fn in (("Shift+Return", lambda: self.step(-1)), ("Shift+Enter", lambda: self.step(-1)),
+                        ("Esc", self.dismiss)):
+            shortcut = QShortcut(key, self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(fn)
+        self.input.returnPressed.connect(lambda: self.step(1))
+        self.input.textChanged.connect(self.refresh)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._scan)
+        self.hide()
+        self.refresh()
+
+    def open(self):
+        self.viewer.inline_editor.commit()
+        self.viewer.stop_scrolling()
+        if self.isHidden():
+            self.show()
+            self.refresh()
+        self.input.setFocus()
+        self.input.selectAll()
+
+    def dismiss(self):
+        self.hide()
+        self.refresh()
+        self.viewer.setFocus()
+
+    def refresh(self, *_, jump=True):
+        self.jump = jump
+        self.timer.stop()
+        self.matches = []
+        self.by_page = {}
+        self.index = -1
+        self.cursor = 0
+        terms = self.input.text().split()
+        if not self.isHidden() and terms:
+            self.pattern = re.compile(r"\s+".join(map(re.escape, terms)), re.IGNORECASE)
+            self.timer.start(0)
+        self._update_count()
+        self.viewer.viewport().update()
+
+    def _scan(self):
+        # Yield to the event loop between batches on long documents.
+        count = self.viewer.doc.pageCount()
+        for page in range(self.cursor, min(count, self.cursor + 12)):
+            text = self.viewer.page_text(page).text
+            for match in self.pattern.finditer(text):
+                self.by_page.setdefault(page, []).append(len(self.matches))
+                self.matches.append((page, *match.span()))
+            self.cursor += 1
+        if self.cursor >= count:
+            self.timer.stop()
+        if self.matches and self.index < 0:
+            if self.jump:
+                self.step(1)
+                return
+            self.index = 0
+        self._update_count()
+        self.viewer.viewport().update()
+
+    def _update_count(self):
+        label = ""
+        if self.matches:
+            label = f"{self.index + 1} / {len(self.matches)}"
+        elif self.timer.isActive():
+            label = "Searching…"
+        elif not self.isHidden() and self.input.text().strip():
+            label = "No matches"
+        self.counter.setText(label)
+        for btn in (self.prev, self.next):
+            btn.setEnabled(bool(self.matches))
+
+    def step(self, delta):
+        if not self.matches:
+            return
+        self.index = (self.index + delta) % len(self.matches)
+        page, start, end = self.matches[self.index]
+        rect = next(self.viewer.page_text(page).rectangles(start, end), None)
+        if rect is not None:
+            self.viewer.reveal(page, rect)
+        self._update_count()
