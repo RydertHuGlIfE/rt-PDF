@@ -3,7 +3,6 @@ import json
 import sys
 from pathlib import Path
 
-import pymupdf
 from PySide6.QtCore import QProcess, Qt, Signal, QSize, QSettings, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QImage, QImageReader, QPixmap, QShortcut
 from PySide6.QtWidgets import (
@@ -88,6 +87,8 @@ def button(title, action, symbol=None, style=""):
 
 
 def pdf_preview(page, width, height):
+    import pymupdf
+
     scale = min(width / page.rect.width, height / page.rect.height)
     pix = page.get_pixmap(matrix=pymupdf.Matrix(scale * 2, scale * 2), alpha=False)
     image = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888)
@@ -516,6 +517,8 @@ class ToolPage(QStackedWidget):
         self._refresh()
 
     def set_files(self, files):
+        import pymupdf
+
         if not files or (not self.multiple and len(files) != 1):
             raise ValueError("Choose one PDF at a time.")
         inputs = []
@@ -647,6 +650,8 @@ class ToolPage(QStackedWidget):
 
     def _preview(self):
         # Render one file at a time so a long merge list stays interactive.
+        import pymupdf
+
         if not self.files:
             return
         item = None
@@ -705,6 +710,8 @@ class ToolPage(QStackedWidget):
                 self.cover.setText("Preview unavailable")
 
     def _preview_lecture(self, doc):
+        import pymupdf
+
         n = self.slides.currentData()
         start = self.preview_page * n
         indices = self.lecture_indices[start:start + n]

@@ -1,5 +1,6 @@
 """Shared outline icons for document tools and workspace controls."""
 from functools import lru_cache
+from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
@@ -21,6 +22,9 @@ PATHS = {
     "italic": "M10 4h10M4 20h10M15 4 9 20",
     "trash": "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
     "check": "M4 12l5 5L20 6",
+    "bookmark": "M6 3h12v18l-6-4-6 4z",
+    "note": "M4 3h16v12l-6 6H4z M14 21v-6h6 M8 8h8m-8 4h5",
+    "swatch": "M12 3a9 9 0 1 0 .01 0 M12 5a7 7 0 1 0 .01 0 M12 7a5 5 0 1 0 .01 0 M12 9a3 3 0 1 0 .01 0",
     "hidden": "M2 12Q12 -4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
 
     "save_as": "M10 20H3V3h14l4 4v3M7 3v6h9V3M13 18l6-6 3 3-6 6-4 1z",
@@ -65,6 +69,12 @@ def icon(kind, color="#bed0ee"):
 
 @lru_cache(maxsize=1)
 def brand_icon():
+    for filename in ("logo.png", "logo.ico"):
+        path = Path(__file__).with_name(filename)
+        if path.is_file():
+            custom = QIcon(str(path))
+            if not custom.pixmap(42, 42).isNull():
+                return custom
     return _svg_icon("""
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
           <path fill="#3269df" d="M2 9 24 2 33 31 11 38z"/>
@@ -72,11 +82,11 @@ def brand_icon():
           <path fill="#e2f2ff" d="M27 3v10h10z"/>
           <path fill="#245acc" d="M16 17h16v3H16zm0 6h11v3H16z"/>
         </svg>
-    """)
+    """, size=256)
 
 
-def _svg_icon(data):
-    image = QPixmap(96, 96)
+def _svg_icon(data, size=96):
+    image = QPixmap(size, size)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
     QSvgRenderer(QByteArray(data.encode())).render(painter)

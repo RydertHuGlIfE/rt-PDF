@@ -58,11 +58,13 @@ def run_job(tool, files, destination, options, replace_existing=False, delivery=
             operation = pdf.protect_pdf if options["protect"] else pdf.unlock_pdf
             operation(source, out, options["password"])
         elif tool == "compress":
+            from pdf_compression import compress_pdf, compress_pdf_to_target
+
             if "target_size_mb" in options:
-                _, before, after, met = pdf.compress_pdf_to_target(source, out, **options)
+                _, before, after, met = compress_pdf_to_target(source, out, **options)
                 message = "Target met." if met else "Target not reached. Saved the smallest version found."
             else:
-                _, before, after = pdf.compress_pdf(source, out, **options)
+                _, before, after = compress_pdf(source, out, **options)
             if before == after:
                 reason = ("Already within the target size." if "target_size_mb" in options and met
                           else "Could not reduce this PDF further.")

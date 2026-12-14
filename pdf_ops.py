@@ -3,15 +3,11 @@ from io import BytesIO
 from pathlib import Path
 import re
 
-import pymupdf
-from PIL import Image, ImageOps
-from pypdf import PdfWriter, PdfReader, Transformation
-
-from pdf_compression import compress_pdf, compress_pdf_to_target
-
 
 def merge_pdf(pdf_list, output_path):
     """Merges a list of PDF filepaths into a single output PDF."""
+    from pypdf import PdfWriter
+
     if not pdf_list:
         raise ValueError("No PDF files provided to merge.")
 
@@ -63,6 +59,8 @@ def split_ranges(total, split_at=None, cut_points=None, ranges=None):
 
 
 def split_pdf(input_path, output_dir=None, split_at=None, cut_points=None, ranges=None, combine=False):
+    from pypdf import PdfReader, PdfWriter
+
     source = Path(input_path)
     folder = Path(output_dir or source.parent)
     folder.mkdir(parents=True, exist_ok=True)
@@ -92,6 +90,10 @@ def split_pdf(input_path, output_dir=None, split_at=None, cut_points=None, range
 
 def convert_imagestopdf(image_input, output_pdf_path):
     """Embed JPEGs directly and process other images one at a time."""
+    import pymupdf
+
+    from PIL import Image, ImageOps
+
     paths = [image_input] if isinstance(image_input, (str, Path)) else image_input
     if not paths:
         raise ValueError("Choose at least one image.")
@@ -113,6 +115,8 @@ def convert_imagestopdf(image_input, output_pdf_path):
 
 def rotate_pdf(input_path: str, output_path: str, angle: int = 90, range_str: str = ""):
     """Rotates all pages or specific page ranges by angle (90, 180, 270 clockwise)."""
+    from pypdf import PdfReader, PdfWriter
+
     reader = PdfReader(input_path)
     total = len(reader.pages)
     target_indices = (
@@ -137,6 +141,8 @@ def extract_or_delete_pages(input_path: str, output_path: str, range_str: str, m
     mode='extract': keeps ONLY pages matching range_str.
     mode='delete': removes pages matching range_str and keeps the rest.
     """
+    from pypdf import PdfReader, PdfWriter
+
     reader = PdfReader(input_path)
     total = len(reader.pages)
     selected = set(expand_ranges_to_indices(range_str, total))
@@ -160,6 +166,8 @@ def extract_or_delete_pages(input_path: str, output_path: str, range_str: str, m
 
 def pdf_to_images(input_path: str, output_dir: str, fmt: str = "png", dpi: int = 150, range_str: str = ""):
     """Exports PDF pages as PNG or JPEG images."""
+    import pymupdf
+
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
     base = Path(input_path).stem
@@ -175,6 +183,8 @@ def pdf_to_images(input_path: str, output_dir: str, fmt: str = "png", dpi: int =
 
 def protect_pdf(input_path: str, output_path: str, password: str):
     """Encrypts a PDF with AES-256."""
+    import pymupdf
+
     if not password:
         raise ValueError("Password cannot be empty.")
     with pymupdf.open(input_path) as doc:
@@ -187,6 +197,8 @@ def protect_pdf(input_path: str, output_path: str, password: str):
 
 def unlock_pdf(input_path: str, output_path: str, password: str):
     """Removes password protection from an encrypted PDF."""
+    import pymupdf
+
     with pymupdf.open(input_path) as doc:
         if not doc.needs_pass:
             raise ValueError("This PDF already opens without a password.")
@@ -197,6 +209,8 @@ def unlock_pdf(input_path: str, output_path: str, password: str):
 
 
 def study_text(input_path, range_str=""):
+    from pypdf import PdfReader
+
     reader = PdfReader(input_path)
     indices = (expand_ranges_to_indices(range_str, len(reader.pages))
                if range_str.strip() else range(len(reader.pages)))
@@ -217,6 +231,8 @@ def export_text(input_path, output_path, range_str=""):
 def _page_characters(page):
     # A text box query returns even slightly overlapping neighbouring lines.
     # Test character centres instead, retaining the PDF's reading order.
+    import pymupdf
+
     flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
     for block in page.get_text("rawdict", flags=flags)["blocks"]:
         for line in block.get("lines", []):
@@ -228,6 +244,8 @@ def _page_characters(page):
 
 def revision_entries(page):
     """Collect marked passages and sticky notes, in visual page order."""
+    import pymupdf
+
     entries = []
     characters = None
     for mark in page.annots():
@@ -248,7 +266,7 @@ def revision_entries(page):
                 if line.strip():
                     lines.append(line.strip())
             quote = " ".join(lines)
-        elif kind != pymupdf.PDF_ANNOT_TEXT:
+        elif kind not in (pymupdf.PDF_ANNOT_TEXT, pymupdf.PDF_ANNOT_INK):
             continue
         comment = (mark.info.get("content") or "").strip()
         if comment == quote:
@@ -262,6 +280,8 @@ def revision_entries(page):
 
 def revision_notes(input_path, range_str=""):
     """Format passages with their original page numbers for a Markdown notebook."""
+    import pymupdf
+
     def literal(text):
         # Treat content from the PDF as text, even in Markdown renderers.
         return re.sub(r"([\\`*_\[\]~|])", r"\\\1", escape(" ".join(text.split()), quote=False))
@@ -288,6 +308,8 @@ def revision_notes(input_path, range_str=""):
 
 def add_lecture_sheet(output, source, indices, per_sheet, original=None):
     """Place vector slides beside writing lines, labelled by original page number."""
+    import pymupdf
+
     sheet = output.new_page(width=595, height=842)
     top, margin, gap = 28, 28, 20
     row_height = (sheet.rect.height - 2 * top + gap) / per_sheet
@@ -313,6 +335,8 @@ def add_lecture_sheet(output, source, indices, per_sheet, original=None):
 
 
 def lecture_sheets(input_path, output_path, per_sheet=3, range_str=""):
+    import pymupdf
+
     if per_sheet not in (2, 3):
         raise ValueError("Choose two or three slides per sheet.")
     with pymupdf.open(input_path) as doc, pymupdf.open() as output:
@@ -325,10 +349,14 @@ def lecture_sheets(input_path, output_path, per_sheet=3, range_str=""):
 
 def stamp_page(page, number, position, watermark):
     """Place marks in visible page coordinates, including on rotated sheets."""
+    import pymupdf
+
     width, height = page.rect.width, page.rect.height
     font = pymupdf.Font("helv")
 
     def write(text, size, x, y, opacity):
+        import pymupdf
+
         origin = pymupdf.Point(x, y) * page.derotation_matrix
         page.insert_text(origin, text, fontname="helv", fontsize=size, rotate=page.rotation,
                          color=(0.12, 0.17, 0.24), fill_opacity=opacity)
@@ -354,6 +382,8 @@ def stamp_page(page, number, position, watermark):
 
 
 def stamp_pdf(input_path, output_path, position="center", start=1, watermark="", range_str=""):
+    import pymupdf
+
     if position == "none" and not watermark.strip():
         raise ValueError("Enter a watermark or turn on page numbers.")
     with pymupdf.open(input_path) as doc:
@@ -367,6 +397,8 @@ def stamp_pdf(input_path, output_path, position="center", start=1, watermark="",
 
 def make_handout(input_path, output_path, per_sheet=2):
     """Lay slides into a printable A4 grid, preserving their vector content."""
+    from pypdf import PdfReader, PdfWriter, Transformation
+
     if per_sheet not in (2, 4):
         raise ValueError("Choose two or four pages per sheet.")
     reader = PdfReader(input_path)

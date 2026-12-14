@@ -1,6 +1,6 @@
 """Private, atomic edit journals. Only replay against the original file version."""
 import json
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -140,16 +140,24 @@ class Draft(QObject):
                 if op.is_new:
                     manager._new_counter = max(manager._new_counter, int(op.span_id.split(":")[-1]))
                 else:
-                    spans = manager.pdf_spans[op.page_index]
+                    spans = manager.spans(op.page_index)
                     op.embedded_face = next(sp.embedded_face for sp in spans if sp.span_id == op.span_id)
                 if manager.commit_edit(op):
                     v._undo_sources.append("text")
+            elif action == "note":
+                before, after = values
+                v.ann_manager.set_note(AnnotationStroke(**before), after["text"])
+                v._undo_sources.append("ann")
             else:
                 stroke = AnnotationStroke(**values)
                 if action == "add":
                     v.ann_manager.add_stroke(stroke)
                 elif action == "remove":
-                    if stroke not in v.ann_manager.pages_annotations.get(stroke.page_index, []):
+                    candidates = v.ann_manager.pages_annotations.get(stroke.page_index, [])
+                    if "xref" not in values and stroke.boxes:
+                        # Drafts from before Study had no native annotation references.
+                        stroke = next((s for s in candidates if replace(s, xref=0, text="") == stroke), stroke)
+                    if stroke not in candidates:
                         raise ValueError("Could not match removed annotation")
                     v.ann_manager.remove_stroke(stroke)
                 else:

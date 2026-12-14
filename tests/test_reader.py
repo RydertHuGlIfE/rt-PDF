@@ -199,6 +199,158 @@ class ReaderTest(unittest.TestCase):
         with pymupdf.open(out) as erased:
             self.assertFalse(list(erased[0].annots()))
 
+    def test_study_shares_sidebar_in_vertical_and_split_modes(self):
+        self.w.vertical_action.setChecked(True)
+        bar = self.page.sidebar
+        self.assertIsNone(bar.study)
+        self.key(Qt.Key_F6)
+        study = bar.study
+        self.assertTrue(study.isVisible())
+        self.assertFalse(bar.list_widget.isVisible())
+        self.assertTrue(self.w.vertical_tabs.isVisible())
+        self.assertTrue(self.page.tool_rail.isVisible())
+        self.key(Qt.Key_D, Qt.ControlModifier)
+        self.assertEqual(study.list.count(), 1)
+        self.assertFalse(self.page.property("dirty"))
+        self.v.scroll_to_page(3, animate=False)
+        self.wait()
+        study.jump(study.list.item(0))
+        self.assertEqual(self.v.current_page, 0)
+        bar.pages_button.click()
+        self.assertTrue(bar.list_widget.isVisible())
+        self.assertEqual(bar.width(), 160)
+        self.key(Qt.Key_F6)
+        self.key(Qt.Key_F6)
+        self.assertTrue(bar.isHidden())
+        other = self.w.open_document(str(self.other))
+        self.w.resize(930, 700)
+        self.w.btn_split.click()
+        self.wait()
+        width = other.viewer.width()
+        self.key(Qt.Key_F6)
+        self.assertEqual(other.sidebar.study.list.count(), 0)
+        self.assertEqual(width, other.viewer.width())
+        self.assertIs(other.sidebar.parentWidget(), other.workspace)
+        self.w.btn_split.click()
+        self.wait()
+        self.assertIs(other.sidebar.parentWidget(), other.viewer_splitter)
+        same = self.w.open_document(str(self.path))
+        same.toggle_study()
+        self.assertEqual(same.sidebar.study.list.count(), 1)
+        same.sidebar.study.bookmark.click()
+        self.assertEqual(same.sidebar.study.list.count(), 0)
+
+    def test_study_batches_long_documents_and_reuses_passages(self):
+        path = self.root / "many highlights.pdf"
+        with pymupdf.open() as doc:
+            for i in range(60):
+                page = doc.new_page()
+                page.insert_text((40, 80), f"Concept {i + 1}")
+                page.add_highlight_annot(page.search_for(f"Concept {i + 1}"))
+            doc.save(path)
+        reader = self.w.open_document(str(path))
+        viewer = reader.viewer
+        self.assertFalse(viewer.text_manager.pdf_spans)
+        with patch("study.monotonic", side_effect=range(1000)):
+            reader.toggle_study()
+            study = reader.sidebar.study
+            self.assertTrue(study._pending)
+            self.assertTrue(study._read_timer.isActive())
+            study.search.setText("Concept 60")
+            reader.toggle_study()
+            self.assertFalse(study._read_timer.isActive())
+        reader.toggle_study()
+        for _ in range(80):
+            if not study._pending:
+                break
+            self.wait()
+        self.assertEqual(study.list.count(), 1)
+        self.assertEqual(study.list.item(0).data(Qt.UserRole).page, 59)
+        self.assertLessEqual(len(viewer.text_manager.pdf_spans), 32)
+        with patch.object(viewer, "page_text", wraps=viewer.page_text) as read:
+            viewer.edit_note(0, "Remember", viewer.ann_manager.pages_annotations[0][0])
+            study.refresh()
+            read.assert_not_called()
+
+    def test_study_live_highlights_comments_and_page_notes(self):
+        from pdf_ops import revision_notes
+        self.key(Qt.Key_F6)
+        study = self.page.sidebar.study
+        self.key(Qt.Key_H)
+        self.drag(self.point(45, 94), self.point(145, 94))
+        QTest.qWait(70)
+        self.assertEqual(study.list.count(), 1)
+        item = study.list.item(0)
+        self.assertEqual(item.data(Qt.UserRole).title, "Beta and gamma")
+        QTest.mouseClick(study.list.viewport(), Qt.LeftButton, pos=study.list.visualItemRect(item).center())
+        self.assertTrue(study.edit_btn.isVisible())
+
+        def enter_note():
+            dialog = self.app.activeModalWidget()
+            dialog.editor.setPlainText("Read chapter 2")
+            dialog.accept()
+
+        QTimer.singleShot(20, enter_note)
+        study.edit_btn.click()
+        self.v.undo()
+        self.assertFalse(self.v.ann_manager.pages_annotations[0][0].text)
+        self.v.redo()
+        self.v.edit_note(2, "Review before exam")
+        study.refresh()
+        study.filters.button(2).click()
+        self.assertEqual(study.list.count(), 2)
+        study.search.setText("EXAM")
+        self.assertEqual(study.list.count(), 1)
+        study.jump(study.list.item(0))
+        self.assertEqual(self.v.current_page, 2)
+        doc = self.saved()
+        self.assertIn("Read chapter 2", revision_notes(doc.name))
+        self.assertIn("Review before exam", revision_notes(doc.name))
+        self.assertEqual(len(list(doc[0].annots())), 1)
+        self.assertEqual(self.v.ann_manager.pages_annotations[2][0].text, "Review before exam")
+        self.v.edit_note(2, "", self.v.ann_manager.pages_annotations[2][0])
+        self.v.edit_note(0, "", self.v.ann_manager.pages_annotations[0][0])
+        clean = self.root / "updated.pdf"
+        self.assertTrue(self.v.save_document(str(clean)))
+        self.assertNotIn("Read chapter 2", revision_notes(clean))
+        self.assertIn("Beta and gamma", revision_notes(clean))
+        self.assertNotIn("Review before exam", revision_notes(clean))
+
+    def test_study_imported_highlights_color_and_outline(self):
+        path = self.root / "marked.pdf"
+        with pymupdf.open(self.path) as doc:
+            doc.set_toc([[1, "Last chapter", 5]])
+            for idx, color in ((0, (1, 1, 0)), (4, (0, 1, 0))):
+                page = doc[idx]
+                mark = page.add_highlight_annot(page.search_for("gamma"))
+                mark.set_info(title="Original author", content="Question")
+                mark.set_colors(stroke=color)
+                mark.update()
+            doc.save(path)
+        page = self.w.open_document(str(path))
+        page.toggle_study()
+        study = page.sidebar.study
+        study.filters.button(3).click()
+        self.assertEqual(study.list.count(), 1)
+        study.jump(study.list.item(0))
+        self.assertEqual(page.viewer.current_page, 4)
+        study.filters.button(1).click()
+        self.assertEqual(study.list.count(), 2)
+        study.color = "#00ff00"
+        study.filter()
+        self.assertEqual(study.list.count(), 1)
+        mark = study.list.item(0).data(Qt.UserRole)
+        self.assertEqual((mark.title, mark.page), ("gamma", 4))
+        page.viewer.edit_note(4, "Updated comment", mark.stroke)
+        self.assertTrue(page.viewer.save_document(str(path)))
+        with pymupdf.open(path) as doc:
+            last = doc[4]
+            marks = list(last.annots())
+            self.assertEqual(len(marks), 1)
+            self.assertEqual(marks[0].info["title"], "Original author")
+            self.assertEqual(marks[0].info["content"], "Updated comment")
+            self.assertEqual(doc.get_toc()[0][1], "Last chapter")
+
     def test_marker_multiline_and_freehand_override(self):
         self.key(Qt.Key_H)
         a, b = self.point(45, 55), self.point(115, 94)
@@ -303,6 +455,7 @@ t.v = t.page.viewer
 t.wait()
 t.page._on_tool_selected(ToolType.HIGHLIGHTER)
 t.drag(t.point(45, 95), t.point(115, 95))
+t.v.edit_note(0, "Recovered comment", t.v.ann_manager.pages_annotations[0][0])
 e = t.edit(180, 40, tool=ToolType.TEXT_ADD)
 e.edit.setText("Added note")
 e.commit()
@@ -327,6 +480,7 @@ os._exit(0)
         self.assertIn("Added note", v.page_text(0).text)
         self.assertTrue(v.text_manager.undo_stack[-1][3].flags & 16)
         self.assertTrue(v.ann_manager.pages_annotations[0][0].boxes)
+        self.assertEqual(v.ann_manager.pages_annotations[0][0].text, "Recovered comment")
         self.assertEqual(restore(self.w), 0)
         v.undo()
         self.assertIn("Delta notes 1", v.page_text(0).text)
@@ -1115,6 +1269,8 @@ os._exit(0)
         self.page = self.w.open_document(str(path))
         self.v = self.page.viewer
         self.wait()
+        self.assertLessEqual(len(self.v.text_manager.pdf_spans), 1)
+        self.assertLess(len(self.page.sidebar._rendered), 10)
         self.page.btn_find.click()
         bar = self.page.find_bar
         bar.input.setText("Section")
@@ -1125,6 +1281,10 @@ os._exit(0)
             self.wait()
         self.assertEqual(bar.counter.text(), "1 / 1")
         self.assertEqual(self.v.current_page, 149)
+        self.assertLessEqual(len(self.v.text_manager.pdf_spans), 32)
+        self.assertIn("Section 1", self.v.page_text(0).text)
+        QTest.qWait(100)
+        self.assertIn(149, self.page.sidebar._rendered)
         self.assertEqual(self.v.page_text(150).text, "")
         box = next(self.v.page_text(149).rectangles(0, 11))
         match = self.v._page_to_screen_rect(149, box)

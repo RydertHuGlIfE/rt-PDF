@@ -20,7 +20,8 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 - **Two pages** fits consecutive pages side by side. The arrows move one pair at a time. Click a page or its thumbnail to select it.
 - **Present** (`F5`) shows one page at a time in fullscreen, including pending edits. Use the arrow keys, Space, mouse, or scroll wheel to navigate. Move the pointer to reveal controls. Press `Esc` or `F5` to return to the last page shown.
 - **Organize pages** — Choose **PDF tools → Organize pages** on Home. For an open PDF, click **Organize** in the Pages sidebar or press `Ctrl+Shift+O`. Drag a thumbnail or use Earlier and Later to move it. Select several pages with Ctrl or Shift, or enter a range and click **Select**. Rotate the selected pages, remove them, or use **Keep only** to extract them. Reset restores the initial page layout. The numbers identify the original pages. The new PDF opens in its own tab and includes pending text edits and annotations.
-- **Page Thumbnail Sidebar:** Collapsible (`F4`) live-rendered thumbnail strip synchronized with the active scroll position.
+- **Pages and Study** share one collapsible sidebar. Press `F4` to show or hide it and `F6` to open or close Study.
+- **Large PDFs** open without extracting every page's text. The reader loads text on demand, renders thumbnails around the visible pages and keeps the caches bounded. Opening a PDF directly also skips building the Home screen.
 - **Open PDF** (`Ctrl+O`) remembers the last folder and previews the selected PDF. Use Recent or a folder shortcut, type to filter names, or press `Ctrl+L` to paste a path. `Ctrl+H` shows hidden files. Use `Alt+Left`, `Alt+Right`, and `Alt+Up` to navigate.
 - **Drag & Drop + CLI Support:** Drop any `.pdf` onto the window or launch directly via `python main.py path/to/file.pdf`.
 
@@ -55,7 +56,16 @@ Drafts contain unencrypted edit data, including text, under `$XDG_CONFIG_HOME/rt
 - **Quick Favorite Presets:** One-click favorite dots on the rail (Red Fine Pen, Blue Pen, Yellow Highlighter) for instant tool switching.
 - **Floating Properties Popover (`A` or `•••`):** Configure stroke thickness (`1–24 pt`), opacity (`10–100%`), an 8-color swatch grid, or any custom color.
 - **Unified Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** A single history stack tracks both text edits and ink/shape annotations in chronological order.
-- **Standard PDF Annotations:** Loads and saves native `INK`, `SQUARE` and rt-PDF `HIGHLIGHT` annotations so markups remain compatible with other PDF viewers.
+- **Standard PDF annotations** include ink, rectangles, highlights and sticky notes. Study also reads highlights and comments created in other PDF viewers.
+
+### Study sidebar
+
+Press `F6` in a document or select **Study** beside **Pages**. Study takes the place of thumbnails, leaving vertical tabs and the annotation tools where they are. In narrow panes it floats over the document to keep the page at its current size. Press `F6` again to dismiss it.
+
+- Press `Ctrl+D` to bookmark the current page or remove its bookmark. Bookmarks are stored locally by file path. The **Bookmarks** filter also shows the document's outline.
+- Search by passage, comment or page number. Use the sliders next to search to filter highlights by color. Select a result to jump to its page or passage.
+- Select a highlight and choose **Add note to highlight**, or use **Page note** for a sticky note. Press `Ctrl+Enter` to apply the note. Choose **Edit note** to change it or remove it.
+- **Save** writes comments and sticky notes into the PDF, so anyone you share the file with can read them. Use **Save As** to keep a separate annotated copy. **Export & study → Revision notes** collects saved passages and notes into Markdown.
 
 ### 4. Home and PDF tools
 - **Recent files** — Search by filename or look for the first-page preview. Click anywhere on a file row to open it. Hover over shortened names for the full filename. Use × to remove an entry or **Clear list** to clear recent files.
@@ -109,8 +119,11 @@ Batches default to **ZIP archive**. Pick **Separate files** to save each result 
 | `Enter` / `Shift + Enter` *(in Find)* | Next or previous match |
 | `Ctrl + C` | Copy selected text |
 | `Alt + 1…9` | Switch to a tab |
-| `F4` | Toggle Page Thumbnail Sidebar |
+| `F4` | Show or hide the Pages and Study sidebar |
 | `F5` | Start or exit fullscreen presentation |
+| `F6` | Open or close Study |
+| `Ctrl + D` | Add or remove a local bookmark |
+| `Ctrl + Enter` *(in a note)* | Apply the note |
 | `Ctrl + B` *(while editing text)* | Toggle bold for the active text span |
 | `Shift` + `+` / `Shift` + `-` *(while editing text)* | Increase or decrease font size by 0.5 pt |
 | `Ctrl + S` | Save edits & annotations to PDF |
@@ -123,20 +136,44 @@ Batches default to **ZIP archive**. Pick **Separate files** to save each result 
 
 ---
 
-## Installation
+## Linux installation
 
-### Prerequisites
-- **Python 3.10+** (recommended)
-- **Linux** with `fontconfig` (`fc-match`) installed (standard on virtually all Linux desktop distributions)
+Use a Linux desktop with Bash, Python 3.10 or newer, venv, pip and fontconfig. Qt needs desktop libraries for your display server (X11/XCB or Wayland) and OpenGL. Availability of prebuilt Python packages depends on your distribution, architecture and Python version.
 
-### Setup
+### Install from a GitHub release
+
+Download the source archive and its matching SHA-256 file into one folder. Replace `v1.0.0` with the downloaded version.
+
 ```bash
-git clone https://github.com/<your-username>/rt-PDF.git
-cd rt-PDF
-
-python -m venv .venv
-source .venv/bin/activate
-
-pip install -r requirements.txt
-python main.py
+sha256sum -c rt-PDF-v1.0.0.tar.gz.sha256
+tar -xzf rt-PDF-v1.0.0.tar.gz
+cd rt-PDF-v1.0.0
+./install.sh
 ```
+
+The installer downloads dependencies into a private Python environment and adds an **rt-PDF** application menu entry with PDF file support. It runs as your user without sudo. Open the app from the menu or run `~/.local/bin/rt-pdf "lecture notes.pdf"`. Run the installer again from a newer release to update.
+
+The app and environment live in `$XDG_DATA_HOME/rt-pdf`, normally `~/.local/share/rt-pdf`. Choose a specific Python with `PYTHON=/path/to/python3 ./install.sh`. For an offline install using a Python environment that already has the dependencies in `requirements.txt`, run `./install.sh --use-python /path/to/python` and keep that environment available.
+
+### Run from a checkout
+
+```bash
+git clone https://github.com/RydertHuGlIfE/rt-PDF.git
+cd rt-PDF
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python main.py
+```
+
+### Logo and release builds
+
+Put **logo.png** or **logo.ico** alongside `install.sh` in the repository root. PNG takes priority. If neither exists the built-in icon is used. Run `./logo.sh` to preview the 256 × 256 desktop icon at `dist/rt-pdf.png`. The installer runs this automatically. It preserves transparency and fits the image without stretching it.
+
+Build the release on Linux with Bash, GNU tar, gzip and coreutils. The script packages the current application files, install scripts, selected logo, license, README and dependency list. Personal PDFs, virtual environments and caches stay out of the archive.
+
+```bash
+./release.sh v1.0.0
+(cd dist && sha256sum -c rt-PDF-v1.0.0.tar.gz.sha256)
+```
+
+Upload the `.tar.gz` and `.sha256` files from `dist/` to a GitHub release. To publish directly, first commit and push the version you want to release, sign in with the GitHub CLI, then run `./release.sh v1.0.0 --publish`. This builds both files and creates the release targeting your current commit.

@@ -2,6 +2,7 @@
 text_editor.py - Sejda-style In-PDF Text Editing Engine & Inline Overlay
 """
 from array import array
+from collections import OrderedDict
 import glob
 import hashlib
 import os
@@ -10,7 +11,6 @@ import subprocess
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
-import pymupdf
 from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion, QShortcut
 from PySide6.QtWidgets import (
@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
 
 from ui_icons import icon
 
-pymupdf.TOOLS.set_small_glyph_heights(True)
 
 # Cache: key -> (ttf_path_or_None, base14_code, qt_family_name)
 _FONT_CACHE: Dict[str, Tuple[Optional[str], str, str]] = {}
@@ -213,6 +212,8 @@ def _int_to_qcolor(rgb_int: int) -> QColor:
 
 class EmbeddedFace:
     def __init__(self, data: bytes):
+        import pymupdf
+
         self.data = data
         self.key = hashlib.sha256(data).hexdigest()
         self.font = pymupdf.Font(fontbuffer=data)
@@ -292,78 +293,107 @@ class TextEditOp:
 class TextEditManager:
     def __init__(self):
         self.rotations = {}
-        self.pdf_spans: Dict[int, List[TextSpanInfo]] = {}
+        self.pdf_spans = OrderedDict()
+        self._source = None
+        self._faces = OrderedDict()
         self.edits: Dict[int, Dict[str, TextEditOp]] = {}
         self.undo_stack: List[Tuple[int, str, Optional[TextEditOp], Optional[TextEditOp]]] = []
         self.redo_stack: List[Tuple[int, str, Optional[TextEditOp], Optional[TextEditOp]]] = []
         self._new_counter = 0
 
-    def load_from_pdf(self, path: str):
+    def close(self):
+        if self._source is not None:
+            self._source.close()
+            self._source = None
+        self._faces.clear()
         self.pdf_spans.clear()
         self.rotations.clear()
+
+    def load_from_pdf(self, path: str):
+        import pymupdf
+
+        self.close()
         self.edits.clear()
         self.undo_stack.clear()
         self.redo_stack.clear()
         self._new_counter = 0
         try:
-            doc = pymupdf.open(path)
-            face_cache = {}
-            for p_idx in range(len(doc)):
-                page = doc[p_idx]
-                spans: List[TextSpanInfo] = []
-                font_refs = {}
-                for xref, _, _, name, *_ in page.get_fonts():
-                    font_refs.setdefault(_pdf_font_key(name), set()).add(xref)
-                self.rotations[p_idx] = page.rotation_matrix
-                d = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
-                for b_i, block in enumerate(d.get("blocks", [])):
-                    if block.get("type") != 0:
+            pymupdf.TOOLS.set_small_glyph_heights(True)
+            self._source = pymupdf.open(path)
+        except (OSError, RuntimeError, ValueError) as error:
+            print(f"Error opening text layer: {error}")
+
+    def spans(self, page):
+        """Index only requested pages. Keep search and long reading sessions bounded."""
+        if page not in self.pdf_spans:
+            if len(self.pdf_spans) >= 32:
+                old, _ = self.pdf_spans.popitem(last=False)
+                self.rotations.pop(old, None)
+            try:
+                self.pdf_spans[page] = self._index_page(self._source, page) if self._source else []
+            except (RuntimeError, ValueError, IndexError, KeyError) as error:
+                print(f"Error indexing page {page + 1}: {error}")
+                self.pdf_spans[page] = []
+        self.pdf_spans.move_to_end(page)
+        return self.pdf_spans[page]
+
+    def _index_page(self, doc, p_idx):
+        import pymupdf
+
+        page = doc[p_idx]
+        spans: List[TextSpanInfo] = []
+        font_refs = {}
+        for xref, _, _, name, *_ in page.get_fonts():
+            font_refs.setdefault(_pdf_font_key(name), set()).add(xref)
+        self.rotations[p_idx] = page.rotation_matrix
+        d = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+        for b_i, block in enumerate(d.get("blocks", [])):
+            if block.get("type") != 0:
+                continue
+            for l_i, line in enumerate(block.get("lines", [])):
+                for s_i, sp in enumerate(line.get("spans", [])):
+                    chars = sp["chars"]
+                    txt = "".join(ch["c"] for ch in chars)
+                    if not txt.strip():
                         continue
-                    for l_i, line in enumerate(block.get("lines", [])):
-                        for s_i, sp in enumerate(line.get("spans", [])):
-                            chars = sp["chars"]
-                            txt = "".join(ch["c"] for ch in chars)
-                            if not txt.strip():
-                                continue
-                            dx, dy = line["dir"]
-                            vertical = abs(dy) > abs(dx)
-                            axis = int(vertical)
-                            edge = axis + (2 if (dy if vertical else dx) < 0 else 0)
-                            edges = array("f", (ch["bbox"][edge] for ch in chars))
-                            edges.append(chars[-1]["bbox"][edge ^ 2])
-                            x0, y0, x1, y1 = sp["bbox"]
-                            ox, oy = sp["origin"]
-                            name = sp.get("font", "Helvetica")
-                            low_name = name.lower()
-                            sp_flags = int(sp.get("flags", 0))
-                            if re.search(r"(?:^|[-_ ,])(bold|heavy|black|semibold|demi|bd)\b|bold", low_name):
-                                sp_flags |= 16
-                            if re.search(r"(?:^|[-_ ,])(italic|oblique|slant)\b|italic|oblique", low_name):
-                                sp_flags |= 2
-                            if any(w in low_name for w in ("times", "serif", "georgia", "garamond", "palatino", "cambria", "caladea")):
-                                sp_flags |= 4
-                            refs = font_refs.get(_pdf_font_key(name), ())
-                            face = self._embedded_face(doc, next(iter(refs)), face_cache) if len(refs) == 1 else None
-                            spans.append(TextSpanInfo(
-                                span_id=f"{p_idx}:{b_i}:{l_i}:{s_i}",
-                                page_index=p_idx,
-                                bbox=QRectF(x0, y0, max(2.0, x1 - x0), max(4.0, y1 - y0)),
-                                origin=QPointF(ox, oy),
-                                text=txt,
-                                font_name=name,
-                                font_size=float(sp.get("size", 12.0)),
-                                flags=sp_flags,
-                                color=_int_to_qcolor(int(sp.get("color", 0))),
-                                embedded_face=face, edges=edges, vertical=vertical,
-                            ))
-                self.pdf_spans[p_idx] = spans
-            doc.close()
-        except Exception as e:
-            print(f"Error indexing PDF text: {e}")
+                    dx, dy = line["dir"]
+                    vertical = abs(dy) > abs(dx)
+                    axis = int(vertical)
+                    edge = axis + (2 if (dy if vertical else dx) < 0 else 0)
+                    edges = array("f", (ch["bbox"][edge] for ch in chars))
+                    edges.append(chars[-1]["bbox"][edge ^ 2])
+                    x0, y0, x1, y1 = sp["bbox"]
+                    ox, oy = sp["origin"]
+                    name = sp.get("font", "Helvetica")
+                    low_name = name.lower()
+                    sp_flags = int(sp.get("flags", 0))
+                    if re.search(r"(?:^|[-_ ,])(bold|heavy|black|semibold|demi|bd)\b|bold", low_name):
+                        sp_flags |= 16
+                    if re.search(r"(?:^|[-_ ,])(italic|oblique|slant)\b|italic|oblique", low_name):
+                        sp_flags |= 2
+                    if any(w in low_name for w in ("times", "serif", "georgia", "garamond", "palatino", "cambria", "caladea")):
+                        sp_flags |= 4
+                    refs = font_refs.get(_pdf_font_key(name), ())
+                    face = self._embedded_face(doc, next(iter(refs)), self._faces) if len(refs) == 1 else None
+                    spans.append(TextSpanInfo(
+                        span_id=f"{p_idx}:{b_i}:{l_i}:{s_i}",
+                        page_index=p_idx,
+                        bbox=QRectF(x0, y0, max(2.0, x1 - x0), max(4.0, y1 - y0)),
+                        origin=QPointF(ox, oy),
+                        text=txt,
+                        font_name=name,
+                        font_size=float(sp.get("size", 12.0)),
+                        flags=sp_flags,
+                        color=_int_to_qcolor(int(sp.get("color", 0))),
+                        embedded_face=face, edges=edges, vertical=vertical,
+                    ))
+        return spans
 
     @staticmethod
     def _embedded_face(doc, xref, cache):
         if xref not in cache:
+            if len(cache) >= 64:
+                cache.popitem(last=False)
             cache[xref] = None
             try:
                 _, kind, _, data = doc.extract_font(xref)
@@ -371,6 +401,7 @@ class TextEditManager:
                     cache[xref] = EmbeddedFace(data)
             except (ValueError, RuntimeError):
                 pass
+        cache.move_to_end(xref)
         return cache[xref]
 
     def next_new_id(self, page_index: int) -> str:
@@ -395,7 +426,7 @@ class TextEditManager:
                 )
                 return info, op
 
-        spans = [sp for sp in self.pdf_spans.get(page_index, []) if sp.span_id not in page_edits]
+        spans = [sp for sp in self.spans(page_index) if sp.span_id not in page_edits]
 
         # 1. Exact bounding box hit first so tightly spaced lines never steal clicks
         exact = [sp for sp in spans if sp.bbox.contains(pt)]
@@ -420,7 +451,7 @@ class TextEditManager:
                     op.new_text, op.flags, op.font_size, op.color, op.bold_weight):
                 return False
         elif not op.is_new:
-            original = next((sp for sp in self.pdf_spans.get(op.page_index, [])
+            original = next((sp for sp in self.spans(op.page_index)
                              if sp.span_id == op.span_id), None)
             if (original and op.new_text == original.text and op.flags == original.flags
                     and op.font_size == original.font_size and op.color == original.color
@@ -458,7 +489,9 @@ class TextEditManager:
     def has_pending_edits(self) -> bool:
         return any(bool(v) for v in self.edits.values())
 
-    def apply_to_pdf_doc(self, doc: pymupdf.Document):
+    def apply_to_pdf_doc(self, doc):
+        import pymupdf
+
         for p_idx, page_edits in self.edits.items():
             if p_idx >= len(doc) or not page_edits:
                 continue

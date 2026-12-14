@@ -3,6 +3,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from typing import Sequence
 import re
+from time import monotonic
 
 from PySide6.QtCore import Qt, QTimer, QRectF
 from PySide6.QtGui import QFontMetricsF, QTransform, QShortcut
@@ -34,6 +35,7 @@ class Run:
 
 class PageText:
     def __init__(self, manager, page):
+        spans = manager.spans(page)
         rotation = manager.rotations.get(page)
         self.transform = QTransform(*rotation) if rotation is not None else QTransform()
         self.runs = []
@@ -43,7 +45,7 @@ class PageText:
         edits = manager.edits.get(page, {})
         last_line = None
         last_block = None
-        for span in manager.pdf_spans.get(page, []):
+        for span in spans:
             line = span.span_id.rsplit(":", 1)[0]
             block = line.rsplit(":", 1)[0]
             if block != last_block:
@@ -141,6 +143,26 @@ class PageText:
                 yield self.transform.mapRect(run.bounds(start, end))
             i += 1
 
+    def marked_text(self, boxes):
+        """Read only characters whose centres are inside the highlighted lines."""
+        inverse = self.transform.inverted()[0]
+        lines = [inverse.mapRect(box) for box in boxes]
+        parts = []
+        for run in self.runs:
+            intervals = []
+            for line in lines:
+                if not line.intersects(run.box):
+                    continue
+                if run.vertical and line.left() <= run.box.center().x() <= line.right():
+                    intervals.append((line.top(), line.bottom()))
+                elif not run.vertical and line.top() <= run.box.center().y() <= line.bottom():
+                    intervals.append((line.left(), line.right()))
+            if intervals:
+                chars = (self.text[run.start + i] for i, (a, b) in enumerate(zip(run.edges, run.edges[1:]))
+                         if any(left <= (a + b) / 2 <= right for left, right in intervals))
+                parts.append("".join(chars).strip())
+        return " ".join(part for part in parts if part)
+
 
 class FindBar(QFrame):
     def __init__(self, viewer):
@@ -224,12 +246,15 @@ class FindBar(QFrame):
     def _scan(self):
         # Yield to the event loop between batches on long documents.
         count = self.viewer.doc.pageCount()
+        deadline = monotonic() + .009
         for page in range(self.cursor, min(count, self.cursor + 12)):
             text = self.viewer.page_text(page).text
             for match in self.pattern.finditer(text):
                 self.by_page.setdefault(page, []).append(len(self.matches))
                 self.matches.append((page, *match.span()))
             self.cursor += 1
+            if monotonic() >= deadline:
+                break
         if self.cursor >= count:
             self.timer.stop()
         if self.matches and self.index < 0:

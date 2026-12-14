@@ -103,8 +103,8 @@ class ViewerPage(QWidget):
         self.btn_sidebar.setObjectName("HeaderBtn")
         self.btn_sidebar.setFixedSize(38, 34)
         self.btn_sidebar.setStyleSheet("padding: 0;")
-        self.btn_sidebar.setAccessibleName("Page thumbnails")
-        self.btn_sidebar.setToolTip("Page thumbnails (F4)")
+        self.btn_sidebar.setAccessibleName("Pages and Study sidebar")
+        self.btn_sidebar.setToolTip("Toggle sidebar (F4) · Study (F6)")
         self.btn_sidebar.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sidebar.setCheckable(True)
         self.btn_sidebar.setChecked(True)
@@ -175,7 +175,7 @@ class ViewerPage(QWidget):
 
         # ---------- Viewer Workspace ----------
         self.viewer = SmoothPdfViewer(self)
-        self.sidebar = ThumbnailSidebar(self)
+        self.sidebar = ThumbnailSidebar(self.viewer, self)
 
         self.viewer_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.viewer_splitter.addWidget(self.sidebar)
@@ -239,6 +239,7 @@ class ViewerPage(QWidget):
         self.btn_spread.toggled.connect(self.viewer.set_two_page)
         self.btn_present.clicked.connect(self.present)
         self.btn_sidebar.toggled.connect(self._set_sidebar)
+        self.sidebar.modeChanged.connect(self._place_sidebar)
         self.btn_smooth.toggled.connect(self._set_smooth)
         self.sidebar.pageSelected.connect(self.viewer.scroll_to_page)
         self.btn_smooth.setChecked(self.settings.value("smoothScrolling", True, type=bool))
@@ -293,9 +294,35 @@ class ViewerPage(QWidget):
         slides.setFocus()
 
     def _set_sidebar(self, visible):
+        self.viewer.inline_editor.commit()
         self.sidebar.setVisible(visible)
-        if visible and self.viewer_splitter.sizes()[0] == 0:
-            self.viewer_splitter.setSizes([160, max(1, self.viewer_splitter.width() - 160)])
+        self._place_sidebar()
+        if visible and self.sidebar.parentWidget() is self.viewer_splitter and not self.viewer_splitter.sizes()[0]:
+            width = self.sidebar.width()
+            self.viewer_splitter.setSizes([width, max(1, self.viewer_splitter.width() - width)])
+
+    def _place_sidebar(self):
+        # A narrow pane can't hold both a legible PDF and a column of notes.
+        # Float the same widget over the page without changing the document zoom.
+        floating = self.sidebar.study_button.isChecked() and self.workspace.width() < 700
+        if floating:
+            if self.sidebar.parentWidget() is not self.workspace:
+                self.sidebar.setParent(self.workspace)
+                self.sidebar.setVisible(self.btn_sidebar.isChecked())
+            self.sidebar.setGeometry(0, 0, self.sidebar.width(), self.workspace.height())
+            self.sidebar.raise_()
+        elif self.sidebar.parentWidget() is self.workspace:
+            self.viewer_splitter.insertWidget(0, self.sidebar)
+            self.viewer_splitter.setCollapsible(0, False)
+            self.sidebar.setVisible(self.btn_sidebar.isChecked())
+
+    def toggle_study(self):
+        if self.sidebar.isVisible() and self.sidebar.study_button.isChecked():
+            self.btn_sidebar.setChecked(False)
+            self.viewer.setFocus()
+        else:
+            self.sidebar.study_button.setChecked(True)
+            self.btn_sidebar.setChecked(True)
 
     def _move_wheel(self, point):
         self._wheel_position = point
@@ -323,6 +350,8 @@ class ViewerPage(QWidget):
         self._position_tools()
 
     def eventFilter(self, watched, event):
+        if watched is self.workspace and event.type() == QEvent.Type.Resize:
+            self._place_sidebar()
         if event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show):
             self._position_tools()
         return super().eventFilter(watched, event)
@@ -384,7 +413,7 @@ class ViewerPage(QWidget):
 
 
 class PDFReader(QMainWindow):
-    def __init__(self):
+    def __init__(self, *, start_home=True):
         super().__init__()
 
         self.closed_tabs = deque(maxlen=20)
@@ -513,7 +542,8 @@ class PDFReader(QMainWindow):
         self._set_vertical_tabs(vertical)
         self.tabbar.currentChanged.connect(self.switch_tab)
         self.tabbar.tabCloseRequested.connect(self.close_tab)
-        self.new_tab()
+        if start_home:
+            self.new_tab()
 
         self._bind_action("New tab", "Ctrl+T", self.new_tab)
         self._bind_action("Reopen closed tab", "Ctrl+Shift+T", self.reopen_tab)
@@ -530,6 +560,8 @@ class PDFReader(QMainWindow):
             ("Present", "F5", lambda page: page.present()),
             ("Organize pages", "Ctrl+Shift+O", self.organize),
             ("Pages", "F4", lambda page: page.btn_sidebar.click()),
+            ("Study", "F6", lambda page: page.toggle_study()),
+            ("Bookmark page", "Ctrl+D", lambda page: page.sidebar.toggle_bookmark()),
             ("Save", "Ctrl+S", lambda page: self.save_document(page)),
             ("Save as", "Ctrl+Shift+S", lambda page: self.save_document(page, save_as=True)),
             ("Zoom in", QKeySequence.StandardKey.ZoomIn, lambda page: page.viewer.zoomin()),
@@ -937,6 +969,8 @@ class PDFReader(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("rt-PDF")
+    app.setDesktopFileName("rt-pdf")
     app.setWindowIcon(brand_icon())
     font = app.font()
     font.setFamily("sans-serif")
@@ -956,15 +990,15 @@ def main():
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
     app.setPalette(palette)
 
-    window = PDFReader()
+    cli_path = sys.argv[1] if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]) else None
+    window = PDFReader(start_home=not cli_path)
     window.show()
     restore(window)
 
-    if len(sys.argv) > 1:
-        cli_path = sys.argv[1]
-        if os.path.isfile(cli_path) and not any(
-                p.viewer.current_pdf_path == os.path.abspath(cli_path) for p in window.recent_views):
-            window.open_pdf_in_current_tab(os.path.abspath(cli_path))
+    if cli_path and not any(p.viewer.current_pdf_path == os.path.abspath(cli_path) for p in window.recent_views):
+        window.open_pdf_in_current_tab(os.path.abspath(cli_path))
+    if not window.pages.count():
+        window.new_tab()
 
     sys.exit(app.exec())
 

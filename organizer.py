@@ -1,7 +1,6 @@
 """Visual page ordering, rotation and removal, exported as a separate PDF."""
 from pathlib import Path
 
-import pymupdf
 from PySide6.QtCore import Qt, QSize, QRect, QTimer, QSignalBlocker
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QTransform, QShortcut
 from PySide6.QtWidgets import (
@@ -226,6 +225,8 @@ class Organizer(QDialog):
         self._update()
 
     def export(self, path):
+        import pymupdf
+
         source = Path(self.viewer.current_pdf_path)
         if path.resolve() == source.resolve() or (path.exists() and path.samefile(source)):
             raise ValueError("Choose a different filename to keep the original PDF.")

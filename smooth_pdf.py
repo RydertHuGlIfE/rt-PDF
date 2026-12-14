@@ -25,6 +25,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
     zoomChanged = Signal(float)
     dirtyChanged = Signal(bool)
     documentLoaded = Signal()
+    textLayerChanged = Signal()
 
     TOUCHPAD_GAIN = 6.0                #inc speed
     WHEEL_GAIN = 6.5                    #ins speed
@@ -52,6 +53,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._cache = {}
         self.dark_pages = False
         self.columns = 1
+        self._sizes = []
         self._pages = []
         self._row_bottoms = []
         self._requested_page = None
@@ -61,6 +63,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
         self.ann_manager = AnnotationManager()
         self.text_manager = TextEditManager()
+        self.destroyed.connect(self.text_manager.close)
         self._text_pages = OrderedDict()
         self._selection = None
         self._word_click = None
@@ -148,6 +151,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         if err != QPdfDocument.Error.None_:
             return False
         self.current_pdf_path = path
+        self._sizes = [self.doc.pagePointSize(i) for i in range(self.doc.pageCount())]
         self._cache.clear()
         self._undo_sources.clear()
         self._redo_sources.clear()
@@ -372,6 +376,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
     def _text_changed(self):
         self._text_pages.clear()
+        self.textLayerChanged.emit()
         self.clear_selection()
         self.find_bar.refresh(jump=False)
 
@@ -465,6 +470,34 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self._redo_sources.clear()
             self.dirtyChanged.emit(True)
 
+    def edit_note(self, page, text, stroke=None):
+        """Attach a comment to a highlight, or create a page note in the margin."""
+        self.inline_editor.commit()
+        text = text.strip()
+        if stroke is None:
+            if not text:
+                return
+            marks = self.ann_manager.pages_annotations.get(page, [])
+            y = 8
+            while any(s.tool == ToolType.NOTE and s.rect.intersects(QRectF(8, y, 18, 18)) for s in marks):
+                y += 23
+            height = self.doc.pagePointSize(page).height()
+            stroke = AnnotationStroke(ToolType.NOTE, page, text=text,
+                                      rect=QRectF(8, min(y, max(0, height - 20)), 18, 18))
+            self.ann_manager.add_stroke(stroke)
+        elif stroke.tool == ToolType.NOTE and not text:
+            self.ann_manager.remove_stroke(stroke)
+            stroke = None
+        elif text == stroke.text:
+            return stroke
+        else:
+            stroke = self.ann_manager.set_note(stroke, text)
+        self._undo_sources.append("ann")
+        self._redo_sources.clear()
+        self.dirtyChanged.emit(True)
+        self.viewport().update()
+        return stroke
+
     def _paint_ranges(self, painter, page, rect):
         bar = self.find_bar
         for idx in bar.by_page.get(page, ()):
@@ -537,7 +570,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         n = self.doc.pageCount()
         if n == 0:
             return
-        widths = [self.doc.pagePointSize(i).width() for i in range(n)]
+        widths = [size.width() for size in self._sizes]
         # Fit the widest row, including its fixed gutter, even for mixed page sizes.
         available = self.viewport().width() - 2 * self.GAP
         scales = []
@@ -556,7 +589,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
     def _relayout(self):
         scale = self.zoom * self._dpi_scale()
-        sizes = [self.doc.pagePointSize(i) * scale for i in range(self.doc.pageCount())]
+        sizes = [size * scale for size in self._sizes]
         self._pages = []
         self._row_bottoms = []
         y = self.GAP
