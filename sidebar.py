@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (
     QStyle, QStyledItemDelegate, QGraphicsDropShadowEffect
 )
 
+from newui import darken_page
+
 
 BG = "#0f0f12"
 SURFACE = "#18181b"
@@ -19,6 +21,7 @@ TEXT_MUTED = "#71717a"
 
 class ThumbDelegate(QStyledItemDelegate):
     """Paints each thumbnail centered, with a subtle highlight frame."""
+    dark_pages = False
     CARD_W, CARD_H, PAD = 110, 145, 4
 
     def paint(self, painter, option, index):
@@ -39,17 +42,27 @@ class ThumbDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(frame, 8, 8)
         if isinstance(icon, QIcon):
             icon.paint(painter, card)
+            page_rect = index.data(Qt.ItemDataRole.UserRole + 1)
+            if self.dark_pages and page_rect is not None:
+                target = page_rect.translated(card.topLeft())
+                darken_page(painter, target)
+                painter.setPen(QPen(QColor("#454a54"), 1))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(target.adjusted(0, 0, -1, -1))
 
         # Page number beneath the thumbnail
         page_idx = index.data(Qt.ItemDataRole.UserRole)
         if page_idx is not None:
-            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Medium))
+            font = QFont(option.font)
+            font.setPointSize(8)
+            font.setWeight(QFont.Weight.Medium)
+            painter.setFont(font)
             painter.setPen(QColor("#94a3b8"))
             label = str(page_idx + 1)
             tw = painter.fontMetrics().horizontalAdvance(label)
             painter.drawText(
                 card.center().x() - tw // 2,
-                card.bottom() + 13,
+                card.bottom() + 17,
                 label,
             )
         painter.restore()
@@ -137,6 +150,10 @@ class ThumbnailSidebar(QWidget):
         self.list_widget.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self.list_widget)
 
+    def set_dark_pages(self, enabled):
+        self.list_widget.itemDelegate().dark_pages = enabled
+        self.list_widget.viewport().update()
+
     def hideEvent(self, event):
         super().hideEvent(event)
         self._thumbnail_timer.stop()
@@ -164,6 +181,7 @@ class ThumbnailSidebar(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, i)
             item.setIcon(placeholder)
             self.list_widget.addItem(item)
+        self.set_current_page(0)
         if self.isVisible():
             self._thumbnail_timer.start(15)
 
@@ -187,10 +205,12 @@ class ThumbnailSidebar(QWidget):
             canvas = QPixmap(box_w, box_h)
             canvas.fill(Qt.GlobalColor.transparent)
             p = QPainter(canvas)
-            p.drawPixmap((box_w - tw) // 2, (box_h - th) // 2, page)
+            rect = QRect((box_w - tw) // 2, (box_h - th) // 2, tw, th)
+            p.drawPixmap(rect.topLeft(), page)
             p.end()
             item = self.list_widget.item(page_idx)
             if item:
+                item.setData(Qt.ItemDataRole.UserRole + 1, rect)
                 item.setIcon(self._make_icon(canvas))
         if self._next_thumbnail < self._doc.pageCount():
             self._thumbnail_timer.start(8)

@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pymupdf
 from PySide6.QtCore import Qt, QPointF, QRectF, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion, QShortcut
 from PySide6.QtWidgets import (
     QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QSlider, QSpinBox, QWidget
@@ -618,6 +618,11 @@ class InlineTextEditor(QWidget):
 
         self.btn_bold = QPushButton("B", self.bar)
         self.btn_bold.setCheckable(True)
+        self.btn_bold.setToolTip("Bold (Ctrl+B)")
+        bold = QShortcut("Ctrl+B", self)
+        bold.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        bold.setAutoRepeat(False)
+        bold.activated.connect(self.btn_bold.click)
         self.btn_bold.setFixedSize(26, 26)
         self.btn_bold.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_bold.clicked.connect(self._on_bold_toggled)
@@ -638,6 +643,8 @@ class InlineTextEditor(QWidget):
 
         self.btn_italic = QPushButton("I", self.bar)
         self.btn_italic.setCheckable(True)
+        self.btn_italic.setToolTip("Italic")
+        self.btn_italic.setStyleSheet("font-style: italic;")
         self.btn_italic.setFixedSize(26, 26)
         self.btn_italic.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_italic.clicked.connect(self._on_style_toggle)
@@ -651,12 +658,14 @@ class InlineTextEditor(QWidget):
         bl.addWidget(self.btn_color)
 
         self.btn_delete = QPushButton("Del", self.bar)
+        self.btn_delete.setToolTip("Delete this text")
         self.btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_delete.setStyleSheet("QPushButton { color: #f87171; } QPushButton:hover { background: #451a1a; }")
         self.btn_delete.clicked.connect(self._delete_span)
         bl.addWidget(self.btn_delete)
 
         self.btn_done = QPushButton("✓", self.bar)
+        self.btn_done.setToolTip("Apply edit (Enter)")
         self.btn_done.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_done.setStyleSheet("QPushButton { color: #4ade80; } QPushButton:hover { background: #14532d; }")
         self.btn_done.clicked.connect(self.commit)

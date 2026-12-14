@@ -31,7 +31,7 @@ class AnnotationStroke:
     font_size: float = 14.0
     rect: Optional[QRectF] = None
 
-    def render(self, painter: QPainter, page_rect: QRectF, page_point_size):
+    def render(self, painter: QPainter, page_rect: QRectF, page_point_size, dark_pages=False):
         if page_point_size.width() <= 0 or page_point_size.height() <= 0:
             return
         painter.save()
@@ -42,7 +42,10 @@ class AnnotationStroke:
             pen_color = QColor(self.color)
             if self.tool == ToolType.HIGHLIGHTER:
                 pen_color.setAlpha(int(min(self.opacity, 1.0) * 128))
-                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
+                painter.setCompositionMode(
+                    QPainter.CompositionMode.CompositionMode_Screen if dark_pages
+                    else QPainter.CompositionMode.CompositionMode_Multiply
+                )
             else:
                 pen_color.setAlpha(int(min(self.opacity, 1.0) * 255))
                 painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
@@ -153,12 +156,13 @@ class AnnotationManager:
                 page = doc[page_idx]
                 for a in page.annots():
                     atype = a.type[0]
+                    # PyMuPDF reports an unspecified opacity as -1 (fully opaque).
+                    opacity = a.opacity if a.opacity >= 0 else 1.0
                     if atype == pymupdf.PDF_ANNOT_INK:
                         colors = a.colors.get("stroke") or [1.0, 0.0, 0.0]
                         c = QColor.fromRgbF(colors[0], colors[1], colors[2])
                         b = a.border
                         w = b.get("width", 2.0) if isinstance(b, dict) else 2.0
-                        opacity = getattr(a, "opacity", 1.0) or 1.0
                         tool = ToolType.HIGHLIGHTER if opacity < 0.7 else ToolType.PEN
                         for stroke_pts in a.vertices:
                             qpts = [QPointF(x, y) for x, y in stroke_pts]
@@ -173,7 +177,6 @@ class AnnotationManager:
                         c = QColor.fromRgbF(colors[0], colors[1], colors[2])
                         b = a.border
                         w = b.get("width", 2.0) if isinstance(b, dict) else 2.0
-                        opacity = getattr(a, "opacity", 1.0) or 1.0
                         r = a.rect
                         qr = QRectF(r.x0, r.y0, r.width, r.height)
                         s = AnnotationStroke(

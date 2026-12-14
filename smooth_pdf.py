@@ -15,7 +15,7 @@ from text_editor import (
     TextEditManager, TextEditOp, InlineTextEditor,
     sample_background_color, build_edit_font
 )
-from newui import FloatingBottomHud
+from newui import FloatingBottomHud, darken_page
 
 
 class SmoothPdfViewer(QAbstractScrollArea):
@@ -43,10 +43,15 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.viewport().setMouseTracking(True)
         self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
         self.zoom = 1.0
+        self._min_zoom = self.MIN_ZOOM
         self.fit_mode = True
 
         self._cache = {}
-        self._tops = []
+        self.dark_pages = False
+        self.columns = 1
+        self._pages = []
+        self._row_bottoms = []
+        self._requested_page = None
         self._total_h = 0
         self._total_w = 0
         self._visible = set()
@@ -123,6 +128,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._end_pan()
         self._prefetch_timer.stop()
         self._visible.clear()
+        self._requested_page = None
         self.inline_editor.cancel()
         err = self.doc.load(path)
         if err != QPdfDocument.Error.None_:
@@ -146,6 +152,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         return True
 
     def reload_preserving_view(self, path: str) -> bool:
+        old_page = self.current_page
         old_zoom = self.zoom
         old_fit = self.fit_mode
         old_v = self.verticalScrollBar().value()
@@ -157,6 +164,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
         else:
             self.set_zoom(old_zoom)
         self._apply_scroll_values(old_h, old_v)
+        if 0 <= old_page < len(self._pages):
+            self._requested_page = old_page
         return True
 
     def save_document(self, output_path: str) -> bool:
@@ -172,13 +181,28 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self.reload_preserving_view(output_path)
         return ok
 
+    def set_dark_pages(self, enabled):
+        self.dark_pages = enabled
+        self.viewport().update()
+
+    def set_two_page(self, enabled):
+        page = self.current_page
+        self.columns = 2 if enabled else 1
+        self.hud.columns = self.columns
+        self.fit_width()
+        if page >= 0:
+            self.hud.set_page(page)
+            self.scroll_to_page(page, animate=False)
+
+    @property
+    def current_page(self):
+        return self._requested_page if self._requested_page is not None else self._current_page_idx
+
     def next_page(self):
-        if self._current_page_idx + 1 < self.doc.pageCount():
-            self.scroll_to_page(self._current_page_idx + 1)
+        self.scroll_to_page((self.current_page // self.columns + 1) * self.columns)
 
     def prev_page(self):
-        if self._current_page_idx - 1 >= 0:
-            self.scroll_to_page(self._current_page_idx - 1)
+        self.scroll_to_page((self.current_page // self.columns - 1) * self.columns)
 
     def zoomin(self, value=1.1, anchor=None):
         self.set_zoom(self.zoom * value, anchor)
@@ -189,7 +213,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
     def set_zoom(self, z, anchor=None):
         self.stop_scrolling()
         self.inline_editor.commit()
-        z = max(self.MIN_ZOOM, min(z, self.MAX_ZOOM))
+        z = max(self._min_zoom, min(z, self.MAX_ZOOM))
         vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
         vp = self.viewport()
         ax = anchor.x() if anchor is not None else vp.width() / 2
@@ -216,24 +240,27 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._sharp.start()
         self.viewport().update()
 
-    def scroll_to_page(self, page_index: int):
+    def scroll_to_page(self, page_index: int, *, animate=True):
+        if not 0 <= page_index < len(self._pages):
+            return
         self.stop_scrolling()
-        if 0 <= page_index < len(self._tops):
-            self.inline_editor.commit()
-            top_y, _, _ = self._tops[page_index]
-            target = max(0.0, float(top_y - self.GAP))
-            vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
-            target = max(float(vb.minimum()), min(target, float(vb.maximum())))
-            if self.smooth_scroll:
-                self._pos_x = self.target_x = float(hb.value())
-                self._pos_y = float(vb.value())
-                self.target_y = target
-                self._active_smooth_time = self.smooth_time
-                self._clock.start()
-                self.scroll_timer.start()
-            else:
-                self._apply_scroll_values(hb.value(), target)
-            self.viewport().update()
+        self.inline_editor.commit()
+        page = self._pages[page_index]
+        vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
+        y = min(vb.maximum(), max(0, page.top() - self.GAP))
+        x = hb.value()
+        if self.columns == 2:
+            x = min(hb.maximum(), max(0, page.left() - self.GAP))
+        self._requested_page = page_index
+        if animate and self.smooth_scroll:
+            self._pos_x, self._pos_y = hb.value(), vb.value()
+            self.target_x, self.target_y = x, y
+            self._active_smooth_time = self.smooth_time
+            self._clock.start()
+            self.scroll_timer.start()
+        else:
+            self._apply_scroll_values(x, y)
+        self.viewport().update()
 
     def set_tool(self, tool: ToolType):
         self.stop_scrolling()
@@ -305,8 +332,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self._applying_scroll = False
 
     def _on_scrolled(self):
-        if not self._applying_scroll and self.scroll_timer.isActive():
-            self.scroll_timer.stop()
+        if not self._applying_scroll:
+            self._requested_page = None
+            self.stop_scrolling()
         if self.inline_editor.isVisible():
             self.inline_editor.commit()
         self.viewport().update()
@@ -321,67 +349,77 @@ class SmoothPdfViewer(QAbstractScrollArea):
     def _dpi_scale(self):
         return self.logicalDpiX() / 72.0
 
-    def _screen_to_page(self, pos):
-        vy = self.verticalScrollBar().value()
-        vw = self.viewport().width()
-        xoff = max((vw - self._total_w) / 2, 0) - self.horizontalScrollBar().value()
+    def _screen_rect(self, i):
+        page = self._pages[i]
+        offset = max((self.viewport().width() - self._total_w) / 2, 0)
+        return QRect(round(page.x() + offset) - self.horizontalScrollBar().value(),
+                     round(page.y()) - self.verticalScrollBar().value(),
+                     max(1, round(page.width())), max(1, round(page.height())))
 
-        for i, (top, w, h) in enumerate(self._tops):
-            page_x = round(xoff + (self._total_w - w) / 2)
-            page_y = round(top - vy)
-            rect = QRect(page_x, page_y, round(w), round(h))
+    def _screen_to_page(self, pos):
+        row = bisect_left(self._row_bottoms, pos.y() + self.verticalScrollBar().value())
+        first = row * self.columns
+        for i in range(first, min(first + self.columns, len(self._pages))):
+            rect = self._screen_rect(i)
             if rect.contains(pos):
                 pts = self.doc.pagePointSize(i)
-                if pts.width() > 0 and pts.height() > 0:
-                    pt_x = (pos.x() - rect.x()) / rect.width() * pts.width()
-                    pt_y = (pos.y() - rect.y()) / rect.height() * pts.height()
-                    return i, QPointF(pt_x, pt_y), rect
+                pt_x = (pos.x() - rect.x()) / rect.width() * pts.width()
+                pt_y = (pos.y() - rect.y()) / rect.height() * pts.height()
+                return i, QPointF(pt_x, pt_y), rect
         return None, None, None
 
-    def _page_to_screen_rect(self, page_idx: int, pdf_rect: QRectF) -> QRectF:
-        top, w, h = self._tops[page_idx]
-        vy = self.verticalScrollBar().value()
-        vw = self.viewport().width()
-        xoff = max((vw - self._total_w) / 2, 0) - self.horizontalScrollBar().value()
-        px = xoff + (self._total_w - w) / 2
-        py = top - vy
+    def _page_to_screen_rect(self, page_idx, pdf_rect, rect=None):
+        if rect is None:
+            rect = self._screen_rect(page_idx)
         pts = self.doc.pagePointSize(page_idx)
-        sx = w / max(pts.width(), 1.0)
-        sy = h / max(pts.height(), 1.0)
-        return QRectF(
-            px + pdf_rect.x() * sx,
-            py + pdf_rect.y() * sy,
-            pdf_rect.width() * sx,
-            pdf_rect.height() * sy,
-        )
+        sx = rect.width() / max(pts.width(), 1.0)
+        sy = rect.height() / max(pts.height(), 1.0)
+        return QRectF(rect.x() + pdf_rect.x() * sx, rect.y() + pdf_rect.y() * sy,
+                      pdf_rect.width() * sx, pdf_rect.height() * sy)
 
     def _apply_fit(self):
         n = self.doc.pageCount()
         if n == 0:
             return
-        maxw = max(self.doc.pagePointSize(i).width() for i in range(n))
-        avail = self.viewport().width() - 2 * self.GAP
-        if maxw > 0 and avail > 0:
-            self.zoom = max(self.MIN_ZOOM, min(avail / (maxw * self._dpi_scale()), self.MAX_ZOOM))
-        else:
-            self.zoom = max(self.MIN_ZOOM, min(self.zoom, self.MAX_ZOOM))
+        widths = [self.doc.pagePointSize(i).width() for i in range(n)]
+        # Fit the widest row, including its fixed gutter, even for mixed page sizes.
+        available = self.viewport().width() - 2 * self.GAP
+        scales = []
+        for i in range(0, n, self.columns):
+            row = widths[i:i + self.columns]
+            scales.append((available - (len(row) - 1) * self.GAP) / max(sum(row), 1))
+        fit_zoom = min(scales) / self._dpi_scale()
+        # Two wide slides may need less than 25% to fit in a narrow window.
+        self._min_zoom = self.MIN_ZOOM
+        if self.columns == 2 and fit_zoom > 0:
+            self._min_zoom = min(self.MIN_ZOOM, fit_zoom)
+        self.zoom = max(self._min_zoom, min(fit_zoom, self.MAX_ZOOM))
         self._relayout()
         self.zoomChanged.emit(self.zoom)
         self.hud.set_zoom(self.zoom)
 
     def _relayout(self):
-        s = self.zoom * self._dpi_scale()
-        self._tops = []
+        scale = self.zoom * self._dpi_scale()
+        sizes = [self.doc.pagePointSize(i) * scale for i in range(self.doc.pageCount())]
+        self._pages = []
+        self._row_bottoms = []
         y = self.GAP
         maxw = 0
-        for i in range(self.doc.pageCount()):
-            sz = self.doc.pagePointSize(i)
-            w, h = sz.width() * s, sz.height() * s
-            self._tops.append((y, w, h))
-            y += h + self.GAP
-            maxw = max(maxw, w)
+        for i in range(0, len(sizes), self.columns):
+            row = sizes[i:i + self.columns]
+            width = sum(sz.width() for sz in row) + (len(row) - 1) * self.GAP
+            maxw = max(maxw, width)
+            x = -width / 2
+            for sz in row:
+                self._pages.append(QRectF(x, y, sz.width(), sz.height()))
+                x += sz.width() + self.GAP
+            y += max(sz.height() for sz in row)
+            self._row_bottoms.append(y)
+            y += self.GAP
         self._total_h = y + 64
         self._total_w = maxw + 2 * self.GAP
+        for page in self._pages:
+            page.translate(self._total_w / 2, 0)
 
         vp = self.viewport()
         vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
@@ -416,12 +454,12 @@ class SmoothPdfViewer(QAbstractScrollArea):
         ):
             return
         lo = max(min(self._visible) - 2, 0)
-        hi = min(max(self._visible) + 2, len(self._tops) - 1)
+        hi = min(max(self._visible) + 2, len(self._pages) - 1)
         for i in range(lo, hi + 1):
             e = self._cache.get(i)
             if e is None or e[0] != self.zoom:
-                _, w, h = self._tops[i]
-                self._render(i, round(w), round(h))
+                rect = self._screen_rect(i)
+                self._render(i, rect.width(), rect.height())
                 self._prefetch_timer.start()
                 return
 
@@ -433,80 +471,79 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.hud.move(x, y)
         self.hud.raise_()
 
+    def draw_page(self, p, i, rect, image, *, presenting=False):
+        """Paint the PDF and pending edits at the target size without changing the PDF."""
+        p.save()
+        p.setClipRect(rect)
+        p.fillRect(rect, QColor("white"))
+        stale = abs(image.width() / image.devicePixelRatio() - rect.width()) > 1
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, stale)
+        p.drawImage(rect, image)
+        pts = self.doc.pagePointSize(i)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        active = self.inline_editor.op if not presenting else None
+        if active and active.page_index == i and not active.is_new:
+            cover = self._page_to_screen_rect(i, active.orig_bbox, rect).adjusted(-2, -1, 2, 1)
+            p.fillRect(cover, active.bg_color or QColor("white"))
+
+        for op in self.text_manager.edits.get(i, {}).values():
+            if active and active.span_id == op.span_id:
+                continue
+            if not op.is_new:
+                cover = self._page_to_screen_rect(i, op.orig_bbox, rect).adjusted(-1, -1, 1, 1)
+                p.fillRect(cover, op.bg_color or QColor("white"))
+            if op.new_text:
+                px_sz = round(op.font_size * rect.width() / max(pts.width(), 1))
+                p.setFont(build_edit_font(op, px_sz))
+                p.setPen(op.color)
+                org = self._page_to_screen_rect(i, QRectF(op.origin.x(), op.origin.y(), 0, 0), rect)
+                p.drawText(org.topLeft(), op.new_text)
+
+        if self.dark_pages:
+            # Invert only the display. Background sampling still uses the original image.
+            darken_page(p, rect)
+
+        if (not presenting and self.current_tool == ToolType.TEXT_EDIT
+                and self._hover_span is not None and self._hover_span.page_index == i):
+            hr = self._page_to_screen_rect(i, self._hover_span.bbox, rect).adjusted(-2, -1, 2, 1)
+            p.setPen(QPen(QColor("#3b82f6"), 1.2, Qt.PenStyle.DashLine))
+            p.setBrush(QColor(59, 130, 246, 28))
+            p.drawRoundedRect(hr, 3, 3)
+
+        for stroke in self.ann_manager.pages_annotations.get(i, []):
+            stroke.render(p, QRectF(rect), pts, self.dark_pages)
+        if not presenting and self._current_stroke is not None and self._drawing_page == i:
+            self._current_stroke.render(p, QRectF(rect), pts, self.dark_pages)
+        p.restore()
+
     def paintEvent(self, event):
         p = QPainter(self.viewport())
-        p.fillRect(self.viewport().rect(), QColor("#0f0f12"))
-
-        vy = self.verticalScrollBar().value()
-        vh, vw = self.viewport().height(), self.viewport().width()
-        xoff = max((vw - self._total_w) / 2, 0) - self.horizontalScrollBar().value()
-
-        active_op = self.inline_editor.op if self.inline_editor.isVisible() else None
-
+        viewport = self.viewport().rect()
+        p.fillRect(viewport, QColor("#0f0f12"))
         visible = set()
-        start = bisect_left(self._tops, vy, key=lambda page: page[0] + page[2])
-        for i in range(start, len(self._tops)):
-            top, w, h = self._tops[i]
-            if top > vy + vh:
+        vy = self.verticalScrollBar().value()
+        start = bisect_left(self._row_bottoms, vy) * self.columns
+        for i in range(start, len(self._pages)):
+            rect = self._screen_rect(i)
+            if rect.top() > viewport.bottom():
                 break
+            if not rect.intersects(viewport):
+                continue
             visible.add(i)
-            rect = QRect(
-                round(xoff + (self._total_w - w) / 2),
-                round(top - vy), round(w), round(h),
-            )
-            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-            p.fillRect(rect, QColor("white"))
-            img = self._get_image(i, rect.width(), rect.height())
-            if img is not None:
-                stale = abs(img.width() / img.devicePixelRatio() - rect.width()) > 1
-                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, stale)
-                p.drawImage(rect, img)
-
-            pts = self.doc.pagePointSize(i)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-            if active_op is not None and active_op.page_index == i and not active_op.is_new:
-                cover = self._page_to_screen_rect(i, active_op.orig_bbox).adjusted(-2, -1, 2, 1)
-                p.fillRect(cover, active_op.bg_color or QColor("white"))
-
-            for op in self.text_manager.edits.get(i, {}).values():
-                if active_op is not None and active_op.span_id == op.span_id:
-                    continue
-                if not op.is_new:
-                    cover = self._page_to_screen_rect(i, op.orig_bbox).adjusted(-1, -1, 1, 1)
-                    p.fillRect(cover, op.bg_color or QColor("white"))
-                if op.new_text:
-                    px_sz = round(op.font_size * self.zoom * self._dpi_scale())
-                    p.setFont(build_edit_font(op, px_sz))
-                    p.setPen(op.color)
-                    org = self._page_to_screen_rect(i, QRectF(op.origin.x(), op.origin.y(), 0, 0))
-                    p.drawText(org.topLeft(), op.new_text)
-
-            if (
-                self.current_tool == ToolType.TEXT_EDIT
-                and self._hover_span is not None
-                and self._hover_span.page_index == i
-            ):
-                hr = self._page_to_screen_rect(i, self._hover_span.bbox).adjusted(-2, -1, 2, 1)
-                p.setPen(QPen(QColor("#3b82f6"), 1.2, Qt.PenStyle.DashLine))
-                p.setBrush(QColor(59, 130, 246, 28))
-                p.drawRoundedRect(hr, 3, 3)
-
-            for stroke in self.ann_manager.pages_annotations.get(i, []):
-                stroke.render(p, QRectF(rect), pts)
-            if self._current_stroke is not None and self._drawing_page == i:
-                self._current_stroke.render(p, QRectF(rect), pts)
+            self.draw_page(p, i, rect, self._get_image(i, rect.width(), rect.height()))
         p.end()
 
-        mid_y = vy + vh // 3
         active_page = None
-        for i in sorted(visible):
-            top, _, h = self._tops[i]
-            if top <= mid_y <= top + h:
-                active_page = i
-                break
-        if active_page is None and visible:
-            active_page = min(visible)
+        if self._requested_page in visible:
+            active_page = self._requested_page
+        elif visible:
+            if not self.scroll_timer.isActive():
+                self._requested_page = None
+            # Prefer the row crossing the reading line, then its leftmost visible page.
+            line = vy + viewport.height() / 3
+            row = bisect_left(self._row_bottoms, line)
+            active_page = min(visible, key=lambda i: (abs(i // self.columns - row), i))
         if active_page is not None and active_page != self._current_page_idx:
             self._current_page_idx = active_page
             self.hud.set_page(active_page)
@@ -522,19 +559,33 @@ class SmoothPdfViewer(QAbstractScrollArea):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.fit_mode:
-            self._apply_fit()
+            # Keep the reading position when a sidebar or the tool rail changes width.
+            page = self._current_page_idx
+            if 0 <= page < len(self._pages):
+                old = self._pages[page]
+                offset = (self.verticalScrollBar().value() - old.y() + self.GAP) / max(old.height(), 1)
+                self._apply_fit()
+                new = self._pages[page]
+                self._apply_scroll_values(0, new.y() - self.GAP + offset * new.height())
+            else:
+                self._apply_fit()
         else:
             self._relayout()
         self._position_hud()
 
     def mousePressEvent(self, event):
-        self._flick_timer.stop()
+        self.stop_scrolling()
         if self.inline_editor.isVisible():
             self.inline_editor.commit()
 
         button = event.button()
+        if button == Qt.MouseButton.LeftButton:
+            page, pt, _ = self._screen_to_page(event.pos())
+            if self.columns == 2 and page is not None:
+                self._requested_page = page
+                self.viewport().update()
         if (
-            self._tops
+            self._pages
             and self._current_stroke is None
             and self._pan is None
             and (
@@ -563,8 +614,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
             super().mousePressEvent(event)
             return
 
-        if event.button() == Qt.MouseButton.LeftButton:
-            page, pt, rect = self._screen_to_page(event.pos())
+        if button == Qt.MouseButton.LeftButton:
             if page is not None and pt is not None:
                 if self.current_tool == ToolType.TEXT_EDIT:
                     found = self.text_manager.find_span_at(page, pt)
@@ -694,12 +744,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
         if self._current_stroke is not None and self._drawing_page is not None:
             page_i = self._drawing_page
-            if 0 <= page_i < len(self._tops):
-                top, w, h = self._tops[page_i]
-                vy = self.verticalScrollBar().value()
-                vw = self.viewport().width()
-                xoff = max((vw - self._total_w) / 2, 0) - self.horizontalScrollBar().value()
-                rect = QRect(round(xoff + (self._total_w - w) / 2), round(top - vy), round(w), round(h))
+            if 0 <= page_i < len(self._pages):
+                rect = self._screen_rect(page_i)
                 pts = self.doc.pagePointSize(page_i)
                 if pts.width() > 0 and pts.height() > 0:
                     pt_x = (event.pos().x() - rect.x()) / max(rect.width(), 1) * pts.width()
@@ -728,12 +774,15 @@ class SmoothPdfViewer(QAbstractScrollArea):
             super().mouseMoveEvent(event)
 
     def _drag_to(self, point):
+        self._requested_page = None
         _, origin, x, y, _ = self._pan
         delta = point - origin
         self._apply_scroll_values(x - round(delta.x() * self.DRAG_GAIN), y - round(delta.y() * self.DRAG_GAIN))
         self._record_pan_position()
 
     def stop_scrolling(self):
+        if self.scroll_timer.isActive() and self._requested_page not in self._visible:
+            self._requested_page = None
         self.scroll_timer.stop()
         self._flick_timer.stop()
 
@@ -820,6 +869,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
             super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event):
+        self._requested_page = None
         if self._pan is not None:
             event.accept()
             return

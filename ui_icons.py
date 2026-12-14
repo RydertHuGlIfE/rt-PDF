@@ -6,6 +6,10 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 PATHS = {
+    "dark": "M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z",
+    "spread": "M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14",
+    "present": "M2 4h20M4 4v13h16V4M12 17v4m-4 0h8M10 8l5 3-5 3z",
+    "tabs": "M3 4h18v16H3z M10 4v16 M3 9h7M3 14h7",
     "merge": "M4 4v3c0 4 8 3 8 8 M20 4v3c0 4-8 3-8 8 M12 14v7m-4-4 4 4 4-4",
     "split": "M12 21v-6c0-5-7-4-7-9V3m-3 3 3-3 3 3 M12 15c0-5 7-4 7-9V3m-3 3 3-3 3 3",
     "compress": "M3 3l6 6m-5 0h5V4 M21 3l-6 6m5 0h-5V4 M3 21l6-6m-5 0h5v5 M21 21l-6-6m5 0h-5v5",

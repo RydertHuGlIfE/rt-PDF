@@ -6,14 +6,15 @@ from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QFileDialog, QMessageBox,
     QStackedWidget, QSplitter, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QLineEdit, QSpinBox, QTabBar, QSizePolicy,
-    QToolButton, QMenu, QListWidget, QListWidgetItem, QStyle
+    QLabel, QPushButton, QLineEdit, QSpinBox, QTabBar,
+    QToolButton, QListWidget, QListWidgetItem, QStyle
 )
 
 from ui_icons import icon
-from homepage import HomePage
+from homepage import HomePage, FilenameLabel
 from toolkit import ToolPage, TOOLS
 from smooth_pdf import SmoothPdfViewer
+from presentation import Presentation
 from annotation import ToolType
 from sidebar import ThumbnailSidebar
 from newui import DrawboardToolRail, ToolPopover, RadialToolbar
@@ -96,40 +97,59 @@ class ViewerPage(QWidget):
         self.btn_sidebar.setStyleSheet("padding: 0;")
         self.btn_sidebar.setAccessibleName("Page thumbnails")
         self.btn_sidebar.setToolTip("Page thumbnails (F4)")
+        self.btn_sidebar.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sidebar.setCheckable(True)
         self.btn_sidebar.setChecked(True)
         h_layout.addWidget(self.btn_sidebar)
 
-        self.doc_title = QLabel("Untitled", self)
+        self.doc_title = FilenameLabel("Untitled", self)
         self.doc_title.setObjectName("HeaderTitle")
         h_layout.addSpacing(8)
-        self.doc_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         h_layout.addWidget(self.doc_title, 1)
+
+        def divider():
+            line = QWidget()
+            line.setFixedSize(1, 20)
+            line.setStyleSheet(f"background: {BORDER};")
+            h_layout.addWidget(line)
+
+        self.view_buttons = []
+
+        def view_button(symbol, label, tip, toggle=True):
+            button = QToolButton()
+            button.setIcon(icon(symbol))
+            button.setIconSize(QSize(18, 18))
+            button.setText(label)
+            button.setAccessibleName(tip)
+            button.setToolTip(tip)
+            button.setFixedHeight(34)
+            button.setMinimumWidth(34)
+            button.setCheckable(toggle)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet("""
+                QToolButton { color: #c6cdda; border: 1px solid transparent;
+                    background: transparent; border-radius: 8px; padding: 0 6px; font-size: 12px; }
+                QToolButton:hover { background: #292d35; color: white; }
+                QToolButton:checked { background: #223c67; border-color: #3967ac; color: white; }
+                QToolButton:pressed, QToolButton:checked:hover { background: #30538c; }
+            """)
+            h_layout.addWidget(button)
+            self.view_buttons.append(button)
+            return button
+
+        self.btn_dark = view_button("dark", "Dark pages", "Invert page colors for reading")
+        self.btn_spread = view_button("spread", "Two pages", "View two pages side by side")
+        self.btn_present = view_button("present", "Present", "Fullscreen presentation (F5)", toggle=False)
+        divider()
+        self.btn_radial = view_button("radial", "Radial", "Radial toolbar")
+        self.btn_smooth = view_button("smooth", "Smooth", "Smooth scrolling")
+        divider()
 
         self.btn_open = QPushButton("Open", self)
         self.btn_open.setObjectName("HeaderBtn")
         self.btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open.clicked.connect(self.openRequested.emit)
         h_layout.addWidget(self.btn_open)
-
-        tools_button = QToolButton()
-        tools_button.setIcon(icon("tools"))
-        tools_button.setAccessibleName("Viewer tools")
-        tools_button.setToolTip("Viewer tools")
-        tools_button.setFixedSize(38, 34)
-        tools_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        tools_button.setStyleSheet("""
-            QToolButton { background: transparent; border: 0; border-radius: 6px; }
-            QToolButton:hover { background: #292d35; }
-            QToolButton::menu-indicator { image: none; }
-        """)
-        tools_menu = QMenu(tools_button)
-        self.btn_radial = tools_menu.addAction(icon("radial"), "Radial toolbar")
-        self.btn_smooth = tools_menu.addAction(icon("smooth"), "Smooth scrolling")
-        for action in (self.btn_radial, self.btn_smooth):
-            action.setCheckable(True)
-        tools_button.setMenu(tools_menu)
-        h_layout.addWidget(tools_button)
 
         self.btn_save_as = QPushButton("Save As", self)
         self.btn_save_as.setObjectName("HeaderBtn")
@@ -200,6 +220,10 @@ class ViewerPage(QWidget):
         self.tool_rail.redoRequested.connect(self.viewer.redo)
 
         # Internal wiring
+        self.btn_dark.toggled.connect(self.viewer.set_dark_pages)
+        self.btn_dark.toggled.connect(self.sidebar.set_dark_pages)
+        self.btn_spread.toggled.connect(self.viewer.set_two_page)
+        self.btn_present.clicked.connect(self.present)
         self.btn_sidebar.toggled.connect(self._set_sidebar)
         self.btn_smooth.toggled.connect(self._set_smooth)
         self.sidebar.pageSelected.connect(self.viewer.scroll_to_page)
@@ -213,6 +237,24 @@ class ViewerPage(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self.viewer_page)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for button in self.view_buttons:
+            show_label = self.width() >= 1080 or (self.width() >= 830 and button is self.btn_present)
+            button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextBesideIcon if show_label
+                else Qt.ToolButtonStyle.ToolButtonIconOnly
+            )
+
+    def present(self):
+        if not self.viewer.doc.pageCount():
+            return
+        self.tool_popover.hide()
+        self.viewer.inline_editor.commit()
+        slides = Presentation(self.viewer)
+        self.viewer.stop_scrolling()
+        slides.showFullScreen()
 
     def _set_sidebar(self, visible):
         self.sidebar.setVisible(visible)
@@ -355,23 +397,25 @@ class PDFReader(QMainWindow):
             QTabBar::tab:hover:!selected { background: #252832; }
             QTabBar::tab:selected { color: white; background: #30343e; }
         """)
-        layout_button = QToolButton()
-        layout_button.setIcon(icon("sidebar"))
-        layout_button.setToolTip("Tab layout")
-        layout_button.setAccessibleName("Tab layout")
-        layout_button.setFixedSize(30, 30)
-        layout_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(layout_button)
-        self.vertical_action = menu.addAction("Vertical tabs")
+        self.vertical_action = QPushButton(icon("tabs"), "")
+        self.vertical_action.setAccessibleName("Vertical tabs")
+        self.vertical_action.setToolTip("Toggle vertical tabs")
+        self.vertical_action.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.vertical_action.setFixedSize(30, 30)
         self.vertical_action.setCheckable(True)
-        layout_button.setMenu(menu)
-        strip.addWidget(layout_button)
+        self.vertical_action.setStyleSheet("""
+            QPushButton { background: transparent; border: 1px solid transparent; border-radius: 8px; }
+            QPushButton:hover { background: #292d35; }
+            QPushButton:checked { background: #223c67; border-color: #3967ac; }
+        """)
+        strip.addWidget(self.vertical_action)
         strip.addWidget(self.tabbar)
         add = QPushButton(icon("new"), "")
         add.setStyleSheet(
             "QPushButton { background: #242c3a; border: 1px solid #35435a; border-radius: 8px; } "
             "QPushButton:hover { background: #354760; }"
         )
+        add.setCursor(Qt.CursorShape.PointingHandCursor)
         add.setAccessibleName("New tab")
         add.setToolTip("New tab (Ctrl+T)")
         add.setFixedSize(30, 30)
@@ -421,6 +465,7 @@ class PDFReader(QMainWindow):
                 lambda checked=False, idx=i: self.tabbar.setCurrentIndex(idx),
             )
         for name, seq, slot in (
+            ("Present", "F5", lambda page: page.present()),
             ("Pages", "F4", lambda page: page.btn_sidebar.click()),
             ("Save", "Ctrl+S", lambda page: self.save_document(page)),
             ("Save as", "Ctrl+Shift+S", lambda page: self.save_document(page, save_as=True)),
@@ -692,6 +737,9 @@ class PDFReader(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    font = app.font()
+    font.setFamily("sans-serif")
+    app.setFont(font)
     palette = QPalette()
     palette.setColor(QPalette.ColorRole.Window, QColor(BG))
     palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT_PRIMARY))

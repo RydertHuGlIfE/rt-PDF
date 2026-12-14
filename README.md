@@ -10,9 +10,12 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 
 ### 1. Smooth Viewing & Navigation
 - **Grab to scroll:** Drag with the left mouse button in Pan mode, or hold the middle mouse button while using a markup tool.
-- **60 FPS Smooth Scrolling:** Exponentially damped scrolling for both mouse wheel and high-precision touchpads (toggleable in the viewer’s Tools menu).
-- **Precision Zoom:** `Ctrl + Scroll`, pinch-to-zoom native gestures, toolbar HUD zoom (`25%` – `500%`), and instant **Fit to Width** (`Ctrl+0`).
+- **60 FPS Smooth Scrolling:** Exponentially damped scrolling for both mouse wheel and high-precision touchpads (toggle with **Smooth** in the viewer header).
+- **Precision Zoom:** `Ctrl + Scroll`, pinch-to-zoom native gestures, toolbar HUD zoom (`25%` – `500%`, lower if needed to fit two pages), and instant **Fit to Width** (`Ctrl+0`).
 - **Floating Bottom HUD:** Compact floating pill over the bottom-center of the canvas for page jumping, previous/next page stepping, and zoom control.
+- **Dark pages** inverts page colors, including images, in the viewer, thumbnails and presentation. Saved files keep their original colors.
+- **Two pages** fits consecutive pages side by side. The arrows move one pair at a time. Click a page or its thumbnail to select it.
+- **Present** (`F5`) shows one page at a time in fullscreen, including pending edits. Use the arrow keys, Space, mouse, or scroll wheel to navigate. Move the pointer to reveal controls. Press `Esc` or `F5` to return to the last page shown.
 - **Page Thumbnail Sidebar:** Collapsible (`F4`) live-rendered thumbnail strip synchronized with the active scroll position.
 - **Drag & Drop + CLI Support:** Drop any `.pdf` onto the window or launch directly via `python main.py path/to/file.pdf`.
 
@@ -25,7 +28,7 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 - **Non-Destructive Preview & Clean Commit:** All text edits preview live in memory with full Undo/Redo support and are permanently applied on **Save** (`Ctrl+S`) using transparent redaction (preserving underlying images and vector graphics).
 
 ### 3. Drawboard-Style Annotation Workspace
-- **Tools → Radial toolbar** switches between the right rail and a floating wheel. Click a selected drawing tool again, use the settings button, or press `A` to open its controls beside the active palette. Drag the wheel by its center or rim. New documents remember the last layout.
+- **Radial** in the viewer header switches between the right rail and a floating wheel. Click a selected drawing tool again, use the settings button, or press `A` to open its controls beside the active palette. Drag the wheel by its center or rim. New documents remember the last layout.
 - **Right-Docked Tool Rail:** Slim `54px` vertical rail featuring crisp HiDPI vector icons for:
   - **Pan / Scroll** (`Esc`)
   - **Edit PDF Text** (`T`)
@@ -40,7 +43,9 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 - **Standard PDF Annotations:** Loads and saves native `INK` and `SQUARE` PDF annotations so markups remain compatible with other PDF viewers.
 
 ### 4. Home Dashboard & Built-In PDF Toolkit
-- **Recent Files Dashboard:** Searchable recent PDF list displaying page count, file size, folder path, quick open, and individual/bulk removal.
+- **Recent Files Dashboard:** Click anywhere on a file row to open it. Hover over shortened names for the full filename. Use × to remove an entry or **Clear list** to clear recent files.
+- **Vertical tabs:** Click the layout button at the top left to switch between horizontal and vertical tabs.
+
 Tool forms, file pickers, and results each stay inside their tool tab. You can switch documents or close tabs during processing.
 
 **10 offline PDF tools**
@@ -71,6 +76,8 @@ Tool forms, file pickers, and results each stay inside their tool tab. You can s
 | `Ctrl + T` / `Ctrl + W` | Open or close a workspace tab |
 | `Alt + 1…9` | Switch to a tab |
 | `F4` | Toggle Page Thumbnail Sidebar |
+| `F5` | Start or exit fullscreen presentation |
+| `Ctrl + B` *(while editing text)* | Toggle bold for the active text span |
 | `Ctrl + S` | Save edits & annotations to PDF |
 | `Ctrl + Shift + S` | Save As |
 | `Ctrl + Z` / `Ctrl + Y` | Undo / Redo |

@@ -10,6 +10,16 @@ from PySide6.QtWidgets import (
 from annotation import ToolType
 
 
+def darken_page(painter, rect):
+    """Invert paper and ink, then soften the contrast for dark reading."""
+    painter.save()
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Difference)
+    painter.fillRect(rect, Qt.GlobalColor.white)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    painter.fillRect(rect, QColor(140, 153, 176, 42))
+    painter.restore()
+
+
 def draw_vector_icon(kind: str, color: str = "#e5e5ea", size: int = 20) -> QIcon:
     """Crisp programmatic HiDPI vector icons without external asset dependencies."""
     dpr = 2
@@ -463,6 +473,7 @@ class FloatingBottomHud(QFrame):
         lay.setContentsMargins(12, 0, 12, 0)
         lay.setSpacing(4)
 
+        self.columns = 1
         self.btn_prev = QPushButton("‹")
         self.btn_prev.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_prev.clicked.connect(self.prevPageRequested.emit)
@@ -522,8 +533,12 @@ class FloatingBottomHud(QFrame):
         self.spin_page.blockSignals(True)
         self.spin_page.setValue(max(1, idx + 1))
         self.spin_page.blockSignals(False)
-        self.btn_prev.setEnabled(idx > 0)
-        self.btn_next.setEnabled(0 <= idx < self.total_pages - 1)
+        first = idx - idx % self.columns
+        self.btn_prev.setEnabled(first > 0)
+        self.btn_next.setEnabled(idx >= 0 and first + self.columns < self.total_pages)
+        unit = "spread" if self.columns == 2 else "page"
+        self.btn_prev.setToolTip("Previous " + unit)
+        self.btn_next.setToolTip("Next " + unit)
         self.adjustSize()
 
     def set_zoom(self, z: float):

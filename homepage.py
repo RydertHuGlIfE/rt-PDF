@@ -1,13 +1,13 @@
 import os
 from functools import lru_cache
 
-from PySide6.QtCore import Qt, QSettings, Signal
+from PySide6.QtCore import Qt, QSettings, Signal, QSize
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
     QListWidget, QListWidgetItem, QStackedWidget,
     QFrame, QButtonGroup, QLineEdit,
-    QScrollArea
+    QScrollArea, QSizePolicy
 )
 from pypdf import PdfReader
 
@@ -22,7 +22,7 @@ ACCENT = "#3b82f6"
 ACCENT_HOVER = "#2563eb"
 TEXT_PRIMARY = "#f3f4f6"
 TEXT_SECONDARY = "#a1a1aa"
-TEXT_MUTED = "#71717a"
+TEXT_MUTED = "#989eac"
 
 
 def _fmt_size(num_bytes: int) -> str:
@@ -42,6 +42,29 @@ def _page_count(path, last_modified_ns):
         return None
 
 
+class FilenameLabel(QLabel):
+    """Keep both the beginning and the extension visible in narrow layouts."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        self.setToolTip(text)
+        self._elide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self):
+        super().setText(self.fontMetrics().elidedText(
+            self.toolTip(), Qt.TextElideMode.ElideMiddle, self.contentsRect().width()
+        ))
+
+
 class RecentFileRow(QFrame):
     """Rich card row inside Recent PDFs showing file metadata and quick actions."""
     openClicked = Signal(str)
@@ -50,6 +73,7 @@ class RecentFileRow(QFrame):
     def __init__(self, path: str, parent=None):
         super().__init__(parent)
         self.path = path
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             RecentFileRow {{
@@ -81,19 +105,19 @@ class RecentFileRow(QFrame):
         lay.addWidget(badge)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(8)
-        name_lbl = QLabel(os.path.basename(path), self)
-        name_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 13.5px; font-weight: 700; background: transparent;")
+        info_col.setSpacing(4)
+        name_lbl = FilenameLabel(os.path.basename(path), self)
+        name_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 600; background: transparent;")
 
         stat = os.stat(path)
         meta_parts = [_fmt_size(stat.st_size)]
         count = _page_count(path, stat.st_mtime_ns)
         if count is not None:
-            meta_parts.insert(0, f"{count} pages")
+            meta_parts.insert(0, f"{count} page" if count == 1 else f"{count} pages")
         meta_parts.append(os.path.dirname(path))
 
-        meta_lbl = QLabel("  •  ".join(meta_parts), self)
-        meta_lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11.5px; background: transparent;")
+        meta_lbl = FilenameLabel("  •  ".join(meta_parts), self)
+        meta_lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; background: transparent;")
         info_col.addWidget(name_lbl)
         info_col.addWidget(meta_lbl)
         lay.addLayout(info_col, 1)
@@ -182,7 +206,7 @@ class HomePage(QWidget):
         title_col = QVBoxLayout()
         title_col.setSpacing(4)
         title = QLabel("PDF workspace", hero)
-        title.setStyleSheet(f"font-size: 26px; font-weight: 800; color: {TEXT_PRIMARY}; background: transparent; border: none;")
+        title.setStyleSheet(f"font-size: 24px; font-weight: 600; color: {TEXT_PRIMARY}; background: transparent; border: none;")
         subtitle = QLabel("Drop a PDF here to open it.", hero)
         subtitle.setStyleSheet(f"font-size: 12.5px; color: {TEXT_SECONDARY}; background: transparent; border: none;")
         title_col.addWidget(title)
@@ -247,7 +271,9 @@ class HomePage(QWidget):
 
         self.search_edit = QLineEdit(self)
         self.search_edit.setPlaceholderText("Filter recent PDFs...")
-        self.search_edit.setFixedWidth(230)
+        self.search_edit.setMaximumWidth(230)
+        self.search_edit.setMinimumWidth(120)
+        self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setStyleSheet(f"""
             QLineEdit {{
                 background-color: {SURFACE}; color: {TEXT_PRIMARY};
@@ -257,9 +283,10 @@ class HomePage(QWidget):
             QLineEdit:focus {{ border-color: {ACCENT}; }}
         """)
         self.search_edit.textChanged.connect(self.refresh_recent_files)
-        nav_row.addWidget(self.search_edit)
+        nav_row.addWidget(self.search_edit, 2)
 
-        self.btn_clear_recent = QPushButton("Clear", self)
+        self.btn_clear_recent = QPushButton("Clear list", self)
+        self.btn_clear_recent.setToolTip("Remove all recent entries. Files stay on disk.")
         self.btn_clear_recent.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clear_recent.setStyleSheet(f"""
             QPushButton {{
@@ -291,13 +318,18 @@ class HomePage(QWidget):
                 outline: none;
                 padding: 10px;
             }}
+            QScrollBar:vertical {{ width: 8px; background: transparent; }}
+            QScrollBar::handle:vertical {{ background: #414853; border-radius: 4px; min-height: 28px; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
             QListWidget::item {{
                 background: transparent;
                 border: none;
                 margin-bottom: 8px;
             }}
         """)
-        self.file_list.itemDoubleClicked.connect(self.open_selected_pdf)
+        self.file_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.file_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.file_list.itemClicked.connect(self.open_selected_pdf)
         recent_layout.addWidget(self.file_list)
         self.sections.addWidget(recent_page)
 
@@ -386,7 +418,7 @@ class HomePage(QWidget):
             row.removeClicked.connect(self.remove_recent_file)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, path)
-            item.setSizeHint(row.sizeHint())
+            item.setSizeHint(QSize(0, row.sizeHint().height() + 8))
             self.file_list.addItem(item)
             self.file_list.setItemWidget(item, row)
 
