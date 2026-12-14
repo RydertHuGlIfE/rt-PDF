@@ -1,4 +1,4 @@
-# rt-PDF
+# rt-PDF-BETA
 
 A fast, lightweight, native Linux PDF reader, inline text editor, annotator, and PDF toolkit built with **Python**, **PySide6**, **PyMuPDF**, **pypdf**, and **Pillow**.
 
