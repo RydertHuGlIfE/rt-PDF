@@ -1,5 +1,7 @@
 """End-to-end reader tests with real Qt events and disposable PDFs."""
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pymupdf
-from PySide6.QtCore import Qt, QPoint, QPointF, QSettings, QMimeData, QUrl
+from PySide6.QtCore import Qt, QPoint, QPointF, QSettings, QMimeData, QUrl, QTimer
 from PySide6.QtGui import (QColor, QWheelEvent, QDropEvent, QDragEnterEvent,
                            QNativeGestureEvent, QPointingDevice)
 from PySide6.QtTest import QTest
@@ -16,6 +18,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from annotation import ToolType
 from main import PDFReader
+from organizer import Organizer
+from recovery import directory, restore
 from homepage import FilenameLabel
 from toolkit import TOOLS
 from PIL import Image
@@ -117,6 +121,295 @@ class ReaderTest(unittest.TestCase):
         self.assertTrue(bar.isHidden())
         self.assertFalse(bar.matches)
         self.assertFalse(self.v._undo_sources)
+
+    def drag_item(self, widget, source, dest):
+        a = widget.visualItemRect(widget.item(source)).center()
+        b = widget.visualItemRect(widget.item(dest)).center()
+        QTest.mousePress(widget.viewport(), Qt.LeftButton, pos=a)
+        QTest.mouseMove(widget.viewport(), b)
+        QTest.mouseRelease(widget.viewport(), Qt.LeftButton, pos=b)
+
+    def test_customize_wheel_and_restore_layout(self):
+        self.page.btn_radial.setChecked(True)
+        wheel = self.page.radial
+        wheel.btn_props.click()
+        editor_result = []
+
+        def customize():
+            editor = QApplication.activeModalWidget()
+            try:
+                self.drag_item(editor.tools, 3, 0)
+                editor_result.append(editor.tools.item(0).text() == "Pen")
+                for i in range(2, 7):
+                    editor.tools.item(i).setCheckState(Qt.Unchecked)
+                editor_result.append(editor.apply.isEnabled())
+                editor.tools.item(4).setCheckState(Qt.Checked)
+                editor_result.append(list(editor.preview.sectors))
+                editor.apply.click()
+            finally:
+                if editor.isVisible():
+                    editor.reject()
+
+        QTimer.singleShot(50, customize)
+        self.page.tool_popover.customize.click()
+        self.w.activateWindow()
+        self.wait()
+        expected = [ToolType.PEN, ToolType.HAND, ToolType.HIGHLIGHTER]
+        self.assertEqual(editor_result, [True, False, expected])
+        self.assertEqual(list(wheel.sectors), expected)
+        self.assertTrue(wheel.buttons[ToolType.ERASER].isHidden())
+        # Entire wedge is interactive, including near its outer edge.
+        point = QPoint(84, 11)
+        button = wheel.childAt(point)
+        self.assertIs(button, wheel.buttons[ToolType.PEN])
+        QTest.mouseClick(button, Qt.LeftButton, pos=button.mapFrom(wheel, point))
+        self.assertEqual(self.v.current_tool, ToolType.PEN)
+        self.key(Qt.Key_R)
+        self.key(Qt.Key_A)
+        self.assertIs(self.page._anchor, wheel.btn_props)
+        other = self.w.open_document(str(self.other))
+        self.assertEqual(list(other.radial.sectors), expected)
+        other.btn_radial.click()
+        self.assertTrue(other.tool_rail.buttons[ToolType.ERASER].isVisible())
+
+    def test_word_paragraph_and_highlight_selection(self):
+        view = self.v.viewport()
+        pos = self.point(58, 94)
+        QTest.mouseDClick(view, Qt.LeftButton, pos=pos)
+        self.assertEqual(self.v.selected_text(), "Beta")
+        QTest.mouseClick(view, Qt.LeftButton, pos=pos)
+        self.assertEqual(self.v.selected_text(), "Beta and gamma\nUnchanged neighbor")
+        self.key(Qt.Key_H)
+        self.assertFalse(self.v.selected_text())
+        marks = self.v.ann_manager.pages_annotations[0]
+        self.assertEqual(len(marks[0].boxes), 2)
+        self.v.undo()
+        self.assertFalse(marks)
+        self.v.redo()
+        doc = self.saved()
+        page = doc[0]
+        annot = next(page.annots())
+        self.assertEqual(annot.type[0], pymupdf.PDF_ANNOT_HIGHLIGHT)
+        self.assertEqual(len(annot.vertices), 8)
+        self.key(Qt.Key_E)
+        QTest.mouseClick(view, Qt.LeftButton, pos=self.point(55, 94))
+        self.assertFalse(self.v.ann_manager.pages_annotations[0])
+        out = self.root / "erased.pdf"
+        self.assertTrue(self.v.save_document(str(out)))
+        with pymupdf.open(out) as erased:
+            self.assertFalse(list(erased[0].annots()))
+
+    def test_marker_multiline_and_freehand_override(self):
+        self.key(Qt.Key_H)
+        a, b = self.point(45, 55), self.point(115, 94)
+        self.drag(a, b)
+        marks = self.v.ann_manager.pages_annotations[0]
+        self.assertEqual(len(marks[0].boxes), 2)
+        self.assertAlmostEqual(marks[0].boxes[0].left(), 40, delta=0.5)
+        view = self.v.viewport()
+        QTest.mouseClick(view, Qt.LeftButton, pos=self.point(60, 94))
+        self.assertEqual(len(marks[1].boxes), 1)
+        self.assertAlmostEqual(marks[1].boxes[0].left(), 40, delta=0.5)
+        QTest.mousePress(view, Qt.LeftButton, Qt.ShiftModifier, a)
+        QTest.mouseMove(view, b)
+        QTest.mouseRelease(view, Qt.LeftButton, Qt.ShiftModifier, b)
+        self.assertFalse(marks[2].boxes)
+        self.assertGreaterEqual(len(marks[2].points), 2)
+
+    def test_home_organizer_uses_open_tab_with_pending_edits(self):
+        self.edit().btn_delete.click()
+        self.w.new_tab()
+        home = self.w.pages.currentWidget()
+        home.btn_tools_tab.click()
+        self.assertTrue(home.btn_organize.isVisible())
+        with patch("main.PdfPicker.choose", return_value=str(self.path)), patch.object(self.w, "organize") as open_dialog:
+            home.btn_organize.click()
+            open_dialog.assert_called_once_with(self.page)
+        self.assertIs(self.w.pages.currentWidget(), self.page)
+        self.assertTrue(self.page.property("dirty"))
+
+    def test_organizer_shortcut_and_open_result(self):
+        self.edit().edit.setText("From inline editor")
+        out = self.root / "shortened.pdf"
+
+        def export():
+            dialog = QApplication.activeModalWidget()
+            dialog.delete_page()
+            dialog.reset()
+            dialog.grid.setCurrentRow(4)
+            dialog.delete_page()
+            dialog.choose_output()
+
+        with patch("organizer.QFileDialog.getSaveFileName", return_value=(str(out), "")):
+            QTimer.singleShot(70, export)
+            self.key(Qt.Key_O, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertEqual(self.w.pages.currentWidget().viewer.doc.pageCount(), 4)
+        self.assertTrue(self.page.property("dirty"))
+        with pymupdf.open(out) as doc:
+            self.assertIn("From inline editor", doc[0].get_text())
+
+    def test_organize_with_unsaved_edits(self):
+        self.key(Qt.Key_H)
+        self.drag(self.point(45, 95), self.point(115, 95))
+        editor = self.edit()
+        editor.edit.setText("Changed")
+        editor.commit()
+        dialog = Organizer(self.v)
+        dialog.show()
+        QTest.qWait(150)
+        self.assertEqual(len(dialog.thumbnails), 5)
+        self.drag_item(dialog.grid, 0, 2)
+        dialog.rotate()
+        dialog.grid.setCurrentRow(1)
+        dialog.delete_page()
+        out = self.root / "result.pdf"
+        with self.assertRaises(ValueError):
+            dialog.export(self.path)
+        dialog.export(out)
+        dialog.reset()
+        self.assertEqual(dialog.grid.count(), 5)
+        dialog.reject()
+        dialog.deleteLater()
+        with pymupdf.open(out) as doc:
+            self.assertEqual(len(doc), 4)
+            self.assertIn("Alpha notes 2", doc[0].get_text())
+            self.assertIn("Changed", doc[1].get_text())
+            self.assertEqual(doc[1].rotation, 90)
+            self.assertEqual(doc[3].rotation, 90)
+            self.assertEqual(len(list(doc[1].annots())), 1)
+        with pymupdf.open(self.path) as doc:
+            self.assertEqual(len(doc), 5)
+            self.assertIn("Alpha notes 1", doc[0].get_text())
+
+    def test_recover_abrupt_exit_with_live_text_and_highlight(self):
+        # Simulate process death without closing widgets or delivering closeEvent.
+        subprocess.run([sys.executable, "-c", """
+import os, sys
+from PySide6.QtCore import QSettings
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+from tests.test_reader import ReaderTest, PDFReader, ToolType
+app = QApplication([])
+QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, sys.argv[1])
+t = ReaderTest()
+t.w = PDFReader()
+t.w.show()
+t.page = t.w.open_document(sys.argv[3])
+t.v = t.page.viewer
+t.wait()
+t.edit().btn_delete.click()
+t.page = t.w.open_document(sys.argv[2])
+t.v = t.page.viewer
+t.wait()
+t.page._on_tool_selected(ToolType.HIGHLIGHTER)
+t.drag(t.point(45, 95), t.point(115, 95))
+e = t.edit(180, 40, tool=ToolType.TEXT_ADD)
+e.edit.setText("Added note")
+e.commit()
+e = t.edit()
+e.edit.setText("Recovered heading")
+e.btn_bold.click()
+QTest.qWait(400)
+os._exit(0)
+""", str(self.root), str(self.other), str(self.path)], check=True, timeout=10)
+        self.assertEqual(restore(self.w), 2)
+        self.assertEqual(len(list(directory().glob("*.json"))), 2)
+        drafts = {p.viewer.current_pdf_path: p for p in self.w.recent_views if p.property("dirty")}
+        deleted = drafts[str(self.path)]
+        self.assertNotIn("Alpha", deleted.viewer.page_text(0).text)
+        with patch("main.QMessageBox.question", return_value=QMessageBox.Discard):
+            self.w.close_tab(self.w.pages.indexOf(deleted))
+        self.assertEqual(len(list(directory().glob("*.json"))), 1)
+        recovered = drafts[str(self.other)]
+        v = recovered.viewer
+        self.assertTrue(recovered.property("dirty"))
+        self.assertIn("Recovered heading", v.page_text(0).text)
+        self.assertIn("Added note", v.page_text(0).text)
+        self.assertTrue(v.text_manager.undo_stack[-1][3].flags & 16)
+        self.assertTrue(v.ann_manager.pages_annotations[0][0].boxes)
+        self.assertEqual(restore(self.w), 0)
+        v.undo()
+        self.assertIn("Delta notes 1", v.page_text(0).text)
+        v.redo()
+        self.assertTrue(v.save_document(str(self.root / "recovered.pdf")))
+        self.assertFalse(list(directory().glob("*.json")))
+        with pymupdf.open(self.other) as doc:
+            self.assertIn("Delta notes 1", doc[0].get_text())
+
+    def test_interrupted_save_leaves_source_and_draft(self):
+        original = self.path.read_bytes()
+        self.edit().btn_delete.click()
+        with patch("annotation.os.replace", side_effect=OSError("interrupted save")), patch("builtins.print"):
+            self.assertFalse(self.v.save_document(str(self.path)))
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(set(self.root.glob("*.pdf")), {self.path, self.other})
+        self.assertTrue(self.page.draft.path.exists())
+        self.assertTrue(self.v.save_document(str(self.path)))
+        self.assertFalse(self.page.draft.path.exists())
+
+    def test_recovery_failure_can_cancel_quit(self):
+        self.edit().btn_delete.click()
+        with patch.object(self.page.draft, "flush", return_value=False):
+            with patch("main.QMessageBox.question", return_value=QMessageBox.Cancel):
+                self.assertFalse(self.w.close())
+        self.assertTrue(self.w.isVisible())
+        self.assertTrue(self.page.property("dirty"))
+
+    def test_rotated_word_and_reverse_marker(self):
+        self.v.scroll_to_page(4)
+        self.wait()
+        a = self.point(646, 58, 4)
+        QTest.mouseDClick(self.v.viewport(), Qt.LeftButton, pos=a)
+        self.assertEqual(self.v.selected_text(), "Alpha")
+        self.key(Qt.Key_Escape)
+        self.key(Qt.Key_H)
+        self.drag(self.point(646, 122, 4), a)
+        box = self.v.ann_manager.pages_annotations[4][0].boxes[0]
+        self.assertGreater(box.height(), box.width())
+        doc = self.saved()
+        self.assertEqual(len(list(doc[4].annots())), 1)
+        loaded = self.v.ann_manager.pages_annotations[4][0]
+        self.assertAlmostEqual(box.top(), loaded.boxes[0].top(), delta=0.2)
+        self.assertAlmostEqual(box.left(), loaded.boxes[0].left(), delta=0.2)
+
+    def test_organizer_lazily_loads_visible_pages(self):
+        path = self.root / "large.pdf"
+        with pymupdf.open() as doc:
+            for i in range(120):
+                doc.new_page().insert_text((60, 60), str(i))
+            doc.save(path)
+        page = self.w.open_document(str(path))
+        dialog = Organizer(page.viewer)
+        dialog.show()
+        QTest.qWait(220)
+        self.assertIn(0, dialog.thumbnails)
+        self.assertNotIn(119, dialog.thumbnails)
+        dialog.grid.scrollToBottom()
+        QTest.qWait(330)
+        self.assertIn(119, dialog.thumbnails)
+        self.assertLess(len(dialog.thumbnails), 64)
+        dialog.reject()
+        dialog.deleteLater()
+
+    def test_draft_cancel_undo_and_changed_source(self):
+        editor = self.edit()
+        editor.edit.setText("Unsaved")
+        self.page.draft.flush()
+        path = self.page.draft.path
+        self.assertTrue(path.exists())
+        editor.cancel()
+        self.assertFalse(path.exists())
+        self.edit().btn_delete.click()
+        self.assertTrue(path.exists())
+        self.v.undo()
+        self.assertFalse(path.exists())
+        self.v.redo()
+        old = directory() / "previous.json"
+        old.write_bytes(path.read_bytes())
+        self.v.undo()
+        self.path.touch()
+        self.assertEqual(restore(self.w), 0)
+        self.assertTrue(old.exists())
 
     def test_drag_copy_reverse_multiline_and_pan(self):
         a, b = self.point(40, 54), self.point(161, 95)
@@ -327,7 +620,7 @@ class ReaderTest(unittest.TestCase):
         self.v.undo()
         doc = self.saved()
         types = sorted(a.type[0] for a in doc[0].annots())
-        self.assertEqual(types, sorted([pymupdf.PDF_ANNOT_INK]*2 + [pymupdf.PDF_ANNOT_SQUARE]))
+        self.assertEqual(types, sorted([pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_HIGHLIGHT, pymupdf.PDF_ANNOT_SQUARE]))
         self.assertEqual(len(self.v.ann_manager.pages_annotations[0]), 3)
 
     def test_dirty_close_cancel_discard_and_history(self):
@@ -418,6 +711,9 @@ class ReaderTest(unittest.TestCase):
         self.wait()
         self.assertEqual(home.file_list.count(), 1)
         row = home.file_list.itemWidget(home.file_list.item(0))
+        QTest.qWait(50)
+        self.assertEqual(row.pages.text(), "5 pages")
+        self.assertFalse(row.cover.pixmap().isNull())
         QTest.mouseClick(row.findChild(FilenameLabel), Qt.LeftButton)
         self.wait()
         self.assertEqual(self.w.pages.currentWidget().viewer.current_pdf_path, str(self.other))

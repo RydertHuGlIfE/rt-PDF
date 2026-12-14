@@ -6,6 +6,8 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 PATHS = {
+    "sliders": "M3 6h3m4 0h11M3 12h11m4 0h3M3 18h4m4 0h10 M10 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+    "pointer": "M4 3l6 18 2.5-7.5L20 11z",
     "home": "M2 11l10-9 10 9M5 9v12h5v-7h4v7h5V9",
     "downloads": "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
     "desktop": "M2 4h20v13H2zM12 17v4m-4 0h8",
@@ -50,7 +52,23 @@ def icon(kind, color="#bed0ee"):
     data = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
             f'<path d="{PATHS[kind]}" fill="none" stroke="{color}" stroke-width="1.65" '
             'stroke-linejoin="round" stroke-linecap="round"/></svg>')
-    image = QPixmap(64, 64)
+    return _svg_icon(data)
+
+
+@lru_cache(maxsize=1)
+def brand_icon():
+    return _svg_icon("""
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+          <path fill="#3269df" d="M2 9 24 2 33 31 11 38z"/>
+          <path fill="#91caff" d="M11 3h16l10 10v23H11z"/>
+          <path fill="#e2f2ff" d="M27 3v10h10z"/>
+          <path fill="#245acc" d="M16 17h16v3H16zm0 6h11v3H16z"/>
+        </svg>
+    """)
+
+
+def _svg_icon(data):
+    image = QPixmap(96, 96)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
     QSvgRenderer(QByteArray(data.encode())).render(painter)

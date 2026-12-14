@@ -1,13 +1,14 @@
 import math
 
-from PySide6.QtCore import Qt, QEvent, QPoint, QPointF, QRectF, QSize, Signal
+from PySide6.QtCore import Qt, QEvent, QPoint, QPointF, QRectF, QSize, Signal, QSettings, QModelIndex, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QColorDialog, QFrame, QGridLayout, QGraphicsDropShadowEffect,
-    QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox, QVBoxLayout
+    QDialog, QListWidget, QListWidgetItem, QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox, QVBoxLayout
 )
 
 from annotation import ToolType
+from ui_icons import icon
 
 
 def darken_page(painter, rect):
@@ -22,6 +23,8 @@ def darken_page(painter, rect):
 
 def draw_vector_icon(kind: str, color: str = "#e5e5ea", size: int = 20) -> QIcon:
     """Crisp programmatic HiDPI vector icons without external asset dependencies."""
+    if kind == "hand":
+        return icon("pointer", color)
     dpr = 2
     pm = QPixmap(size * dpr, size * dpr)
     pm.setDevicePixelRatio(dpr)
@@ -35,12 +38,7 @@ def draw_vector_icon(kind: str, color: str = "#e5e5ea", size: int = 20) -> QIcon
     )
     p.setPen(pen)
 
-    if kind == "hand":
-        p.drawLine(QPointF(10, 3.5), QPointF(10, 16.5))
-        p.drawLine(QPointF(3.5, 10), QPointF(16.5, 10))
-        for dx, dy in [(10, 3.5), (10, 16.5), (3.5, 10), (16.5, 10)]:
-            p.drawEllipse(QPointF(dx, dy), 1.2, 1.2)
-    elif kind == "text_edit":
+    if kind == "text_edit":
         p.drawLine(QPointF(5.5, 5.5), QPointF(14.5, 5.5))
         p.drawLine(QPointF(10, 5.5), QPointF(10, 15))
         p.drawLine(QPointF(7.5, 15), QPointF(12.5, 15))
@@ -114,7 +112,7 @@ class MarkupPalette(QFrame):
             (ToolType.TEXT_EDIT, "text_edit", "Edit PDF Text (T)"),
             (ToolType.TEXT_ADD, "text_add", "Add Text"),
             (ToolType.PEN, "pen", "Pen (P)"),
-            (ToolType.HIGHLIGHTER, "highlighter", "Highlighter (H)"),
+            (ToolType.HIGHLIGHTER, "highlighter", "Highlighter (H) · Drag on text to snap · Shift for freehand"),
             (ToolType.ERASER, "eraser", "Eraser (E)"),
             (ToolType.RECTANGLE, "rect", "Rectangle (R)"),
         )
@@ -124,7 +122,10 @@ class MarkupPalette(QFrame):
             btn.setObjectName("RailBtn")
             btn.setCheckable(True)
             btn.setFixedSize(size, size)
-            btn.setIcon(draw_vector_icon(icon_name))
+            color = {ToolType.PEN: "#ff9d93", ToolType.HIGHLIGHTER: "#ffdb6e",
+                     ToolType.ERASER: "#efb8df"}.get(t, "#e6edf8")
+            btn.setIcon(draw_vector_icon(icon_name, color))
+            btn.setAccessibleName("Select and pan" if t == ToolType.HAND else tip.split(" (")[0])
             btn.setIconSize(QSize(20, 20))
             btn.setToolTip(tip)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -142,56 +143,267 @@ class MarkupPalette(QFrame):
     def set_tool_checked(self, tool):
         self.buttons[tool].setChecked(True)
         self._last_tool = tool
+        self.update()
 
 
 class RadialToolbar(MarkupPalette):
     dragged = Signal(QPoint)
+    customizeRequested = Signal()
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.setFixedSize(150, 150)
-        self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
-        self.setStyleSheet("""
-            RadialToolbar { background: #1c1e24; border: 1px solid #484c57; border-radius: 75px; }
-            QPushButton { background: #292d35; color: white; border: 0; border-radius: 17px; }
-            QPushButton:hover { background: #414855; }
-            QPushButton:checked { background: #275dc7; }
-        """)
+        self.setFixedSize(168, 168)
+        self.setMask(QRegion(self.rect(), QRegion.Ellipse))
+        self.setStyleSheet("QPushButton { background: transparent; border: none; }")
         self.build_buttons(34)
-        for i, button in enumerate(self.buttons.values()):
-            angle = 2 * math.pi * i / len(self.buttons) - math.pi / 2
-            button.move(round(58 + 51 * math.cos(angle)), round(58 + 51 * math.sin(angle)))
-        self.btn_props = QPushButton("•••", self)
-        self.btn_props.setFixedSize(34, 34)
+        self.btn_props = QPushButton(icon("sliders", "#eaf2ff"), "", self)
+        self.btn_props.setIconSize(QSize(22, 22))
+        self.btn_props.setFixedSize(52, 52)
+        self.btn_props.setMask(QRegion(self.btn_props.rect(), QRegion.Ellipse))
         self.btn_props.move(58, 58)
-        self.btn_props.setToolTip("Click for stroke settings · drag to move")
+        self.btn_props.setToolTip("Settings (A) · Drag to move · Right-click to customize")
         self.btn_props.setAccessibleName("Stroke settings and palette drag handle")
-        self.btn_props.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.btn_props.setCursor(Qt.OpenHandCursor)
         self.btn_props.clicked.connect(lambda: self.popoverRequested.emit(self.btn_props))
+        self.btn_props.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.btn_props.customContextMenuRequested.connect(lambda: self.customizeRequested.emit())
         self._press = None
         self._dragging = False
+        self.sectors = {}
         self.btn_props.installEventFilter(self)
         self.installEventFilter(self)
+        for button in self.buttons.values():
+            button.installEventFilter(self)
+        self.load_tools()
+
+    def load_tools(self):
+        saved = QSettings("rt-PDF", "rt-PDF").value("radialTools", [], type=list)
+        known = {tool.value: tool for tool in self.buttons}
+        tools = list(dict.fromkeys(known[key] for key in saved if key in known))
+        self.arrange(tools if len(tools) >= 3 else list(self.buttons))
+
+    def arrange(self, tools):
+        self.sectors.clear()
+        step = 360 / len(tools)
+        for tool, btn in self.buttons.items():
+            btn.setVisible(tool in tools)
+        for i, tool in enumerate(tools):
+            # Give each button the same hit area as its painted sector.
+            start = 90 - step * (i + 0.5)
+            sector = QPainterPath()
+            outer = QRectF(5, 5, 158, 158)
+            inner = QRectF(54, 54, 60, 60)
+            sector.arcMoveTo(outer, start)
+            sector.arcTo(outer, start, step)
+            sector.arcTo(inner, start + step, -step)
+            sector.closeSubpath()
+            self.sectors[tool] = sector
+            btn = self.buttons[tool]
+            bounds = sector.boundingRect().toAlignedRect()
+            btn.setFixedSize(bounds.size())
+            btn.move(bounds.topLeft())
+            btn.setMask(QRegion(sector.toFillPolygon().toPolygon()).translated(-bounds.topLeft()))
+            # The center of the bounding rectangle is offset on diagonal sectors.
+            angle = math.radians(i * step)
+            center = QPoint(round(84 + 55 * math.sin(angle)), round(84 - 55 * math.cos(angle)))
+            icon_center = center - bounds.topLeft()
+            btn.setIconSize(QSize(21, 21))
+            btn.setStyleSheet(f"padding-left: {max(0, 2 * icon_center.x() - bounds.width())}px;"
+                              f"padding-right: {max(0, bounds.width() - 2 * icon_center.x())}px;"
+                              f"padding-top: {max(0, 2 * icon_center.y() - bounds.height())}px;"
+                              f"padding-bottom: {max(0, bounds.height() - 2 * icon_center.y())}px;")
+        self.update()
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor("#536076"), 1))
+            p.setBrush(QColor("#10141c"))
+            p.drawEllipse(QRectF(1, 1, 166, 166))
+            for tool, sector in self.sectors.items():
+                button = self.buttons[tool]
+                active = button.isChecked()
+                tone = QColor("#2b65cd" if active else "#222936")
+                if button.underMouse() or button.hasFocus():
+                    tone = tone.lighter(133)
+                p.setBrush(tone)
+                p.setPen(QPen(QColor("#11161e"), 2))
+                p.drawPath(sector)
+                if active:
+                    p.setPen(QPen(QColor("#93caff"), 3.0, Qt.SolidLine, Qt.RoundCap))
+                    step = 360 / len(self.sectors)
+                    angle = 90 - list(self.sectors).index(tool) * step
+                    p.drawArc(QRectF(5, 5, 158, 158), round((angle - step * .34) * 16), round(step * .68 * 16))
+            p.setBrush(QColor("#39485c" if self.btn_props.underMouse() else "#283343"))
+            p.setPen(QPen(QColor("#465773"), 1))
+            p.drawEllipse(QRectF(59, 59, 50, 50))
+
+    def customize(self):
+        editor = WheelEditor(self)
+        if editor.exec():
+            tools = editor.selected()
+            QSettings("rt-PDF", "rt-PDF").setValue("radialTools", [tool.value for tool in tools])
+            for wheel in self.window().findChildren(RadialToolbar):
+                wheel.arrange(tools)
+        editor.deleteLater()
 
     def eventFilter(self, watched, event):
         kind = event.type()
-        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+        if kind in (QEvent.Enter, QEvent.Leave, QEvent.FocusIn, QEvent.FocusOut):
+            self.update()
+        if watched not in (self.btn_props, self):
+            return super().eventFilter(watched, event)
+        if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
             self._press = event.globalPosition().toPoint()
             self._origin = self.pos()
             self._dragging = False
-        elif kind == QEvent.Type.MouseMove and self._press is not None:
+        elif kind == QEvent.MouseMove and self._press is not None:
             delta = event.globalPosition().toPoint() - self._press
             if self._dragging or delta.manhattanLength() >= QApplication.startDragDistance():
                 self._dragging = True
                 self.btn_props.setDown(False)
                 self.dragged.emit(self._origin + delta)
                 return True
-        elif kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+        elif kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             self._press = None
             if self._dragging:
                 self._dragging = False
                 return True
         return super().eventFilter(watched, event)
+
+
+class ReorderList(QListWidget):
+    """Reorder items in a single list, with a live preview at the drop position."""
+
+    def __init__(self):
+        super().__init__()
+        self._press = None
+        self._dragging = False
+        self._scroll = QTimer(self)
+        self._scroll.setInterval(30)
+        self._scroll.timeout.connect(self._scroll_drag)
+        self.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+
+    def move_to(self, dest):
+        source = self.currentRow()
+        if 0 <= dest < self.count() and source >= 0 and dest != source:
+            parent = QModelIndex()
+            self.model().moveRow(parent, source, parent, dest + int(dest > source))
+            self.setCurrentRow(dest)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        pos = event.position().toPoint()
+        if event.button() == Qt.LeftButton and self.itemAt(pos):
+            self._press = pos
+            self._original = self.currentRow()
+
+    def mouseMoveEvent(self, event):
+        if self._press is None or not event.buttons() & Qt.LeftButton:
+            return super().mouseMoveEvent(event)
+        self._pos = event.position().toPoint()
+        if not self._dragging:
+            if (self._pos - self._press).manhattanLength() < QApplication.startDragDistance():
+                return
+            self._dragging = True
+            self.viewport().setCursor(Qt.ClosedHandCursor)
+        self.move_to(self.indexAt(self._pos).row())
+        if self._pos.y() < 22 or self._pos.y() > self.viewport().height() - 22:
+            self._scroll.start()
+        else:
+            self._scroll.stop()
+
+    def _scroll_drag(self):
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.value() + (-14 if self._pos.y() < 22 else 14))
+        self.move_to(self.indexAt(self._pos).row())
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._press = None
+            self._scroll.stop()
+            if self._dragging:
+                self._dragging = False
+                self.viewport().unsetCursor()
+                if not self.viewport().rect().contains(event.position().toPoint()):
+                    self.move_to(self._original)
+                self.setState(QListWidget.State.NoState)
+                return
+        super().mouseReleaseEvent(event)
+
+
+class WheelEditor(QDialog):
+    def __init__(self, wheel):
+        super().__init__(wheel)
+        self.setWindowTitle("Customize radial toolbar")
+        self.setStyleSheet("""
+            QDialog { background: #15181f; }
+            QLabel { color: #bdc8d9; }
+            QListWidget { background: #1c222c; color: #e9eff9; border: 1px solid #303744;
+                          border-radius: 7px; outline: none; padding: 4px; }
+            QListWidget::item { padding: 6px; border-radius: 4px; }
+            QListWidget::item:selected { background: #314162; }
+            QPushButton#Action { background: #2a3240; color: white; border-radius: 6px;
+                                 border: 0; padding: 8px 14px; }
+            QPushButton#Action:hover { background: #364456; }
+            QPushButton#Action:default { background: #296bdd; }
+            QPushButton#Action:disabled { color: #8491a7; background: #282e39; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 18)
+        layout.setSpacing(16)
+        layout.addWidget(QLabel("Drag tools into clockwise order. Keep at least three checked."))
+        row = QHBoxLayout()
+        row.setSpacing(24)
+        layout.addLayout(row)
+        self.tools = ReorderList()
+        self.tools.setMinimumSize(210, 286)
+        row.addWidget(self.tools)
+        self.preview = RadialToolbar(self)
+        self.preview.setAttribute(Qt.WA_TransparentForMouseEvents)
+        for btn in self.preview.findChildren(QPushButton):
+            btn.setFocusPolicy(Qt.NoFocus)
+        row.addWidget(self.preview)
+        footer = QHBoxLayout()
+        layout.addLayout(footer)
+        reset = QPushButton("Reset")
+        cancel = QPushButton("Cancel")
+        self.apply = QPushButton("Apply")
+        for btn in (reset, cancel, self.apply):
+            btn.setObjectName("Action")
+            btn.setCursor(Qt.PointingHandCursor)
+            footer.addWidget(btn)
+            if btn is reset:
+                footer.addStretch()
+        self.apply.setDefault(True)
+        reset.clicked.connect(lambda: self.populate(list(wheel.buttons)))
+        cancel.clicked.connect(self.reject)
+        self.apply.clicked.connect(self.accept)
+        self.populate(list(wheel.sectors))
+        self.tools.itemChanged.connect(self.refresh)
+        self.tools.model().rowsMoved.connect(self.refresh)
+
+    def populate(self, enabled):
+        self.tools.clear()
+        for tool in enabled + [t for t in self.preview.buttons if t not in enabled]:
+            btn = self.preview.buttons[tool]
+            item = QListWidgetItem(btn.icon(), btn.accessibleName())
+            item.setData(Qt.UserRole, tool.value)
+            item.setCheckState(Qt.Checked if tool in enabled else Qt.Unchecked)
+            self.tools.addItem(item)
+        self.refresh()
+
+    def selected(self):
+        items = (self.tools.item(i) for i in range(self.tools.count()))
+        return [ToolType(item.data(Qt.UserRole)) for item in items if item.checkState() == Qt.Checked]
+
+    def refresh(self):
+        tools = self.selected()
+        self.apply.setEnabled(len(tools) >= 3)
+        if self.apply.isEnabled():
+            self.preview.arrange(tools)
+            self.preview.set_tool_checked(tools[0])
+
 
 
 class DrawboardToolRail(MarkupPalette):
@@ -380,6 +592,10 @@ class ToolPopover(QFrame):
         """)
         custom.clicked.connect(self._pick_custom)
         lay.addWidget(custom)
+        self.customize = QPushButton(icon("radial"), " Customize wheel…")
+        self.customize.setCursor(Qt.PointingHandCursor)
+        self.customize.setStyleSheet(custom.styleSheet())
+        lay.addWidget(self.customize)
 
         self._refresh_swatches()
         self.adjustSize()

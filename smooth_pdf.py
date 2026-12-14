@@ -24,6 +24,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
     pageChanged = Signal(int)
     zoomChanged = Signal(float)
     dirtyChanged = Signal(bool)
+    documentLoaded = Signal()
 
     TOUCHPAD_GAIN = 6.0                #inc speed
     WHEEL_GAIN = 6.5                    #ins speed
@@ -62,6 +63,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.text_manager = TextEditManager()
         self._text_pages = OrderedDict()
         self._selection = None
+        self._word_click = None
+        self._marker_anchor = None
         self._selecting = False
         self._selection_scroll = QTimer(self)
         self._selection_scroll.setInterval(25)
@@ -72,6 +75,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
         self.current_tool = ToolType.HAND
         self.current_color = QColor("#ef4444")
+        self._marker_style = QColor("#ffcf35"), 14.0, 0.5
         self.current_width = 3.0
         self.current_opacity = 1.0
         self._current_stroke = None
@@ -158,6 +162,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.hud.set_document(self.doc.pageCount())
         self._current_page_idx = 0
         self.pageChanged.emit(0)
+        self.documentLoaded.emit()
         self.dirtyChanged.emit(False)
         self._position_hud()
         return True
@@ -273,11 +278,19 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self._apply_scroll_values(x, y)
         self.viewport().update()
 
-    def set_tool(self, tool: ToolType):
+    def set_tool(self, tool: ToolType, preset=None):
         self.stop_scrolling()
         self._end_pan()
         if self.inline_editor.isVisible():
             self.inline_editor.commit()
+        if tool != self.current_tool and ToolType.HIGHLIGHTER in (tool, self.current_tool):
+            previous = self.current_color, self.current_width, self.current_opacity
+            self.current_color, self.current_width, self.current_opacity = self._marker_style
+            self._marker_style = previous
+        if preset:
+            self.current_color, self.current_width, self.current_opacity = preset
+        if tool == ToolType.HIGHLIGHTER and self._selection:
+            self._highlight_selection()
         self.clear_selection()
         self.current_tool = tool
         self._hover_span = None
@@ -301,12 +314,6 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
     def set_opacity(self, opacity: float):
         self.current_opacity = opacity
-
-    def apply_preset(self, tool: ToolType, color: QColor, width: float, opacity: float):
-        self.set_tool(tool)
-        self.set_color(color)
-        self.set_stroke_width(width)
-        self.set_opacity(opacity)
 
     def undo(self):
         if self.inline_editor.isVisible():
@@ -360,7 +367,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self._text_changed()
             self._undo_sources.append("text")
             self._redo_sources.clear()
-            self.dirtyChanged.emit(True)
+        self.dirtyChanged.emit(bool(self._undo_sources))
         self.viewport().update()
 
     def _text_changed(self):
@@ -391,6 +398,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._selection_scroll.stop()
         self._selecting = False
         self._selection = None
+        self._word_click = None
+        self._marker_anchor = None
         self.viewport().update()
 
     def _selection_range(self, page):
@@ -424,10 +433,37 @@ class SmoothPdfViewer(QAbstractScrollArea):
         page, pt, _ = self._screen_to_page(pos)
         if page is None:
             return
-        end = self.page_text(page).position(pt, nearest=True)
-        if end is not None:
-            self._selection = self._selection[0], (page, end)
-            self.viewport().update()
+        text = self.page_text(page)
+        word = text.selection_at(pt) if self._marker_anchor else None
+        if word:
+            left, right = word
+        else:
+            left = right = text.position(pt, nearest=True)
+            if left is None:
+                return
+        if self._marker_anchor:
+            start, end = self._marker_anchor
+            self._selection = min(start, (page, left)), max(end, (page, right))
+        else:
+            self._selection = self._selection[0], (page, right)
+        self.viewport().update()
+
+    def _highlight_selection(self):
+        (first, _), (last, _) = sorted(self._selection)
+        for page in range(first, last + 1):
+            start, end = self._selection_range(page)
+            if start >= end:
+                continue
+            boxes = list(self.page_text(page).rectangles(start, end))
+            if not boxes:
+                continue
+            self.ann_manager.add_stroke(AnnotationStroke(
+                tool=ToolType.HIGHLIGHTER, page_index=page, boxes=boxes,
+                color=QColor(self.current_color), opacity=min(self.current_opacity, 0.5),
+            ))
+            self._undo_sources.append("ann")
+            self._redo_sources.clear()
+            self.dirtyChanged.emit(True)
 
     def _paint_ranges(self, painter, page, rect):
         bar = self.find_bar
@@ -440,7 +476,11 @@ class SmoothPdfViewer(QAbstractScrollArea):
             selected = self._selection_range(page)
             if selected and selected[0] < selected[1]:
                 for box in self.page_text(page).rectangles(*selected):
-                    painter.fillRect(self._page_to_screen_rect(page, box, rect), QColor(65, 142, 255, 115))
+                    color = QColor(65, 142, 255, 115)
+                    if self.current_tool == ToolType.HIGHLIGHTER:
+                        color = QColor(self.current_color)
+                        color.setAlpha(120)
+                    painter.fillRect(self._page_to_screen_rect(page, box, rect), color)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_C and event.modifiers() == Qt.KeyboardModifier.ControlModifier:
@@ -698,6 +738,28 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self._relayout()
         self._position_hud()
 
+    def _select_unit(self, pos, paragraph=False):
+        page, point, _ = self._screen_to_page(pos)
+        if page is None:
+            return False
+        bounds = self.page_text(page).selection_at(point, paragraph)
+        if not bounds:
+            return False
+        self.clear_selection()
+        self._selection = ((page, bounds[0]), (page, bounds[1]))
+        self._requested_page = page
+        self.viewport().update()
+        return True
+
+    def mouseDoubleClickEvent(self, event):
+        pos = event.position().toPoint()
+        if (self.current_tool == ToolType.HAND and event.button() == Qt.LeftButton
+                and self._select_unit(pos)):
+            self._word_click = (monotonic(), pos)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def mousePressEvent(self, event):
         self.stop_scrolling()
         if self.inline_editor.isVisible():
@@ -706,15 +768,32 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.setFocus()
         button = event.button()
         if button == Qt.MouseButton.LeftButton:
+            pos = event.position().toPoint()
+            if self._word_click:
+                when, previous = self._word_click
+                if ((monotonic() - when) * 1000 <= QApplication.doubleClickInterval()
+                        and (pos - previous).manhattanLength() <= QApplication.startDragDistance()
+                        and self._select_unit(pos, paragraph=True)):
+                    event.accept()
+                    return
             self.clear_selection()
-            page, pt, _ = self._screen_to_page(event.position().toPoint())
+            page, pt, _ = self._screen_to_page(pos)
             if self.columns == 2 and page is not None:
                 self._requested_page = page
                 self.viewport().update()
-            if page is not None and self.current_tool == ToolType.HAND:
-                start = self.page_text(page).position(pt)
+            snap = self.current_tool == ToolType.HIGHLIGHTER and not event.modifiers() & Qt.ShiftModifier
+            if page is not None and (self.current_tool == ToolType.HAND or snap):
+                text = self.page_text(page)
+                word = text.selection_at(pt) if snap else None
+                if word:
+                    start, end = word
+                else:
+                    start = end = text.position(pt)
                 if start is not None:
-                    self._selection = ((page, start), (page, start))
+                    self._selection = ((page, start), (page, end))
+                    if snap:
+                        self._marker_anchor = self._selection
+                        self.viewport().update()
                     self._selecting = True
                     self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
                     event.accept()
@@ -988,7 +1067,11 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self._extend_selection(event.position().toPoint())
             self._selecting = False
             self._selection_scroll.stop()
-            if self._selection[0] == self._selection[1]:
+            if self.current_tool == ToolType.HIGHLIGHTER:
+                self._highlight_selection()
+                self.clear_selection()
+                self.viewport().setCursor(Qt.CrossCursor)
+            elif self._selection[0] == self._selection[1]:
                 self.clear_selection()
             event.accept()
             return

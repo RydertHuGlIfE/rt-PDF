@@ -11,13 +11,15 @@ from PySide6.QtWidgets import (
     QToolButton, QListWidget, QListWidgetItem, QStyle
 )
 
-from ui_icons import icon
+from ui_icons import brand_icon, icon
 from pdf_picker import PdfPicker
 from homepage import HomePage, FilenameLabel
 from toolkit import ToolPage, TOOLS
 from smooth_pdf import SmoothPdfViewer
 from presentation import Presentation
 from workspace import Workspace
+from organizer import Organizer
+from recovery import Draft, restore
 from annotation import ToolType
 from sidebar import ThumbnailSidebar
 from newui import DrawboardToolRail, ToolPopover, RadialToolbar
@@ -210,6 +212,8 @@ class ViewerPage(QWidget):
         self.tool_popover = ToolPopover(workspace)
         self._anchor = None
         self._wheel_position = None
+        self.radial.customizeRequested.connect(self._customize_wheel)
+        self.tool_popover.customize.clicked.connect(self._customize_wheel)
         self.radial.dragged.connect(self._move_wheel)
         self.radial.toolSelected.connect(self._on_tool_selected)
         self.radial.popoverRequested.connect(self._toggle_popover)
@@ -303,7 +307,14 @@ class ViewerPage(QWidget):
         if not enabled:
             self.viewer.stop_scrolling()
 
+    def _customize_wheel(self):
+        self.tool_popover.hide()
+        self._anchor = None
+        self.radial.customize()
+        self.viewer.setFocus()
+
     def _set_radial(self, enabled):
+        self.tool_popover.customize.setVisible(enabled)
         self.settings.setValue("radialToolbar", enabled)
         self.tool_popover.hide()
         self._anchor = None
@@ -341,13 +352,13 @@ class ViewerPage(QWidget):
         )
         panel.raise_()
 
-    def _on_tool_selected(self, tool):
+    def _on_tool_selected(self, tool, preset=None):
         if self.viewer.current_tool != tool:
             self.tool_popover.hide()
             self._anchor = None
         self.tool_rail.set_tool_checked(tool)
         self.radial.set_tool_checked(tool)
-        self.viewer.set_tool(tool)
+        self.viewer.set_tool(tool, preset)
 
     def _toggle_popover(self, anchor=None):
         if self.tool_popover.isVisible():
@@ -356,6 +367,8 @@ class ViewerPage(QWidget):
             return
         palette = self.radial if self.btn_radial.isChecked() else self.tool_rail
         self._anchor = anchor or palette.buttons[self.viewer.current_tool]
+        if self._anchor.isHidden():
+            self._anchor = palette.btn_props
         self.tool_popover.sync_values(
             self.viewer.current_color,
             self.viewer.current_width,
@@ -366,8 +379,7 @@ class ViewerPage(QWidget):
         self.tool_popover.show()
 
     def _on_preset_selected(self, tool, color, width, opacity):
-        self._on_tool_selected(tool)
-        self.viewer.apply_preset(tool, color, width, opacity)
+        self._on_tool_selected(tool, (color, width, opacity))
         self.tool_popover.sync_values(color, width, opacity)
 
 
@@ -516,6 +528,7 @@ class PDFReader(QMainWindow):
         for name, seq, slot in (
             ("Find", "Ctrl+F", lambda page: page.find_bar.open()),
             ("Present", "F5", lambda page: page.present()),
+            ("Organize pages", "Ctrl+Shift+O", self.organize),
             ("Pages", "F4", lambda page: page.btn_sidebar.click()),
             ("Save", "Ctrl+S", lambda page: self.save_document(page)),
             ("Save as", "Ctrl+Shift+S", lambda page: self.save_document(page, save_as=True)),
@@ -594,7 +607,7 @@ class PDFReader(QMainWindow):
         tab_icon = icon(
             widget.tool if isinstance(widget, ToolPage)
             else "document" if isinstance(widget, ViewerPage)
-            else "tools"
+            else "home"
         )
         self.tabbar.insertTab(idx, tab_icon, title)
         self.tabbar.setTabToolTip(idx, title)
@@ -633,6 +646,19 @@ class PDFReader(QMainWindow):
         self._insert(home, "Home")
 
     def open_tool(self, tool):
+        if tool == "organize":
+            path = PdfPicker.choose(self, "Organize pages")
+            if not path:
+                return
+            page = next((view for view in self.recent_views
+                         if view.viewer.current_pdf_path == os.path.abspath(path)), None)
+            if page:
+                self.tabbar.setCurrentIndex(self.pages.indexOf(page))
+            else:
+                page = self.open_document(path)
+            if page:
+                self.organize(page)
+            return
         page = ToolPage(tool)
         page.openResult.connect(self.open_document)
         page.pdfsCreated.connect(self._remember_files)
@@ -728,6 +754,8 @@ class PDFReader(QMainWindow):
                 )
                 if reply != QMessageBox.StandardButton.Discard:
                     return
+            if hasattr(widget, "draft") and not widget.draft.discard():
+                return
             self.recent_views.remove(widget)
         if remember:
             if isinstance(widget, ViewerPage):
@@ -774,7 +802,9 @@ class PDFReader(QMainWindow):
             QMessageBox.warning(self, "Open PDF", "Could not open this document.")
             return
         QSettings("rt-PDF", "rt-PDF").setValue("lastPdfFolder", os.path.dirname(path))
+        page.draft = Draft(page.viewer)
         page.sidebar.load_document(page.viewer.doc)
+        page.sidebar.btn_organize.clicked.connect(lambda: self.organize(page))
         page.openRequested.connect(self.open_pdf_in_current_tab)
         page.saveRequested.connect(lambda: self.save_document(page))
         page.saveAsRequested.connect(lambda: self.save_document(page, save_as=True))
@@ -800,6 +830,14 @@ class PDFReader(QMainWindow):
         self._update_vertical_title(idx)
         if idx == self.tabbar.currentIndex():
             self.setWindowTitle(f"{title} · rt-PDF")
+
+    def organize(self, page):
+        page.viewer.inline_editor.commit()
+        page.viewer.stop_scrolling()
+        dialog = Organizer(page.viewer)
+        if dialog.exec():
+            self.open_document(dialog.output)
+        dialog.deleteLater()
 
     def save_document(self, page, save_as=False):
         path = page.viewer.current_pdf_path
@@ -844,6 +882,18 @@ class PDFReader(QMainWindow):
                 return
         super().keyPressEvent(event)
 
+    def closeEvent(self, event):
+        failures = [page for page in self.recent_views
+                    if hasattr(page, "draft") and not page.draft.flush()]
+        if failures and QMessageBox.question(
+            self, "Recovery unavailable",
+            "Some edits could not be backed up. Quit and risk losing those edits?",
+            QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel
+        ) != QMessageBox.Discard:
+            event.ignore()
+            return
+        super().closeEvent(event)
+
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
@@ -863,6 +913,7 @@ class PDFReader(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setWindowIcon(brand_icon())
     font = app.font()
     font.setFamily("sans-serif")
     app.setFont(font)
@@ -883,10 +934,12 @@ def main():
 
     window = PDFReader()
     window.show()
+    restore(window)
 
     if len(sys.argv) > 1:
         cli_path = sys.argv[1]
-        if os.path.isfile(cli_path):
+        if os.path.isfile(cli_path) and not any(
+                p.viewer.current_pdf_path == os.path.abspath(cli_path) for p in window.recent_views):
             window.open_pdf_in_current_tab(os.path.abspath(cli_path))
 
     sys.exit(app.exec())

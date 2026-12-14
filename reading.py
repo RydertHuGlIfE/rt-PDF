@@ -37,11 +37,18 @@ class PageText:
         rotation = manager.rotations.get(page)
         self.transform = QTransform(*rotation) if rotation is not None else QTransform()
         self.runs = []
+        self.paragraphs = []
+        self.words = None
         self.text = ""
         edits = manager.edits.get(page, {})
         last_line = None
+        last_block = None
         for span in manager.pdf_spans.get(page, []):
             line = span.span_id.rsplit(":", 1)[0]
+            block = line.rsplit(":", 1)[0]
+            if block != last_block:
+                self.paragraphs.append(len(self.text))
+                last_block = block
             if span.span_id in edits:
                 self._edited(edits[span.span_id], line != last_line)
             else:
@@ -49,6 +56,7 @@ class PageText:
             last_line = line
         for op in edits.values():
             if op.is_new:
+                self.paragraphs.append(len(self.text))
                 self._edited(op, True)
         self.starts = [run.start for run in self.runs]
 
@@ -75,7 +83,7 @@ class PageText:
         self.runs.append(Run(len(self.text), box, edges, vertical))
         self.text += text
 
-    def position(self, point, nearest=False):
+    def position(self, point, nearest=False, character=False):
         """Find the insertion point closest to a drag endpoint."""
         point = self.transform.inverted()[0].map(point)
         best = None
@@ -99,7 +107,31 @@ class PageText:
             if point.y() > best.box.bottom() + 2:
                 return best.start + len(best.edges) - 1
         coord = point.y() if best.vertical else point.x()
-        return best.start + min(range(len(best.edges)), key=lambda i: abs(coord - best.edges[i]))
+        index = min(range(len(best.edges)), key=lambda i: abs(coord - best.edges[i]))
+        if character:
+            # A caret can fall on the next character when clicking the right half of a glyph.
+            if index and (coord < best.edges[index]) == (best.edges[-1] > best.edges[0]):
+                index -= 1
+            index = min(index, len(best.edges) - 2)
+        return best.start + index
+
+    def selection_at(self, point, paragraph=False):
+        pos = self.position(point, character=True)
+        if pos is None or not self.text:
+            return None
+        if pos and (pos == len(self.text) or self.text[pos].isspace()):
+            pos -= 1
+        if paragraph:
+            i = bisect_right(self.paragraphs, pos)
+            start = self.paragraphs[i - 1]
+            end = self.paragraphs[i] if i < len(self.paragraphs) else len(self.text)
+            return start + int(self.text[start] == "\n"), end
+        if self.words is None:
+            self.words = [m.span() for m in re.finditer(r"\w+(?:[’'-]\w+)*|[^\w\s]", self.text)]
+        index = bisect_right(self.words, (pos, len(self.text))) - 1
+        if index >= 0 and pos < self.words[index][1]:
+            return self.words[index]
+        return None
 
     def rectangles(self, start, end):
         i = max(0, bisect_right(self.starts, start) - 1)

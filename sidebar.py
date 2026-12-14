@@ -1,12 +1,13 @@
 from PySide6.QtCore import Qt, QSize, QRect, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QFont
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QWidget, QPushButton, QVBoxLayout, QHBoxLayout, QLabel,
     QListWidget, QListWidgetItem, QListView, QFrame,
     QStyle, QStyledItemDelegate, QGraphicsDropShadowEffect
 )
 
 from newui import darken_page
+from ui_icons import icon
 
 
 BG = "#0f0f12"
@@ -149,6 +150,15 @@ class ThumbnailSidebar(QWidget):
         self.list_widget.setMouseTracking(True)
         self.list_widget.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self.list_widget)
+        self.btn_organize = QPushButton(icon("pages"), " Organize")
+        self.btn_organize.setCursor(Qt.PointingHandCursor)
+        self.btn_organize.setToolTip("Organize pages (Ctrl+Shift+O)")
+        self.btn_organize.setStyleSheet("""
+            QPushButton { background: #282e39; color: #eef3ff; border: 1px solid #343e50;
+                          border-radius: 6px; padding: 7px; }
+            QPushButton:hover { background: #364456; }
+        """)
+        layout.addWidget(self.btn_organize)
 
     def set_dark_pages(self, enabled):
         self.list_widget.itemDelegate().dark_pages = enabled

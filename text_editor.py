@@ -7,7 +7,7 @@ import hashlib
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
 import pymupdf
@@ -559,6 +559,7 @@ class InlineTextEditor(QWidget):
     """
     committed = Signal(object)
     cancelled = Signal()
+    draftChanged = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -808,6 +809,7 @@ class InlineTextEditor(QWidget):
     def _on_text_changed(self, _text: str):
         if not self.op:
             return
+        self.draftChanged.emit()
         self._relayout_widgets()
 
     def _on_bold_toggled(self):
@@ -854,6 +856,7 @@ class InlineTextEditor(QWidget):
             self.op.flags &= ~2
         self._apply_editor_font()
         self._relayout_widgets()
+        self.draftChanged.emit()
 
     @staticmethod
     def _slider_to_weight(value: int) -> int:
@@ -875,6 +878,7 @@ class InlineTextEditor(QWidget):
         c = QColorDialog.getColor(self.op.color, self, "Text Color")
         if c.isValid():
             self.op.color = c
+            self.draftChanged.emit()
             self._update_color_btn()
             self._apply_editor_font()
         self.edit.setFocus()
@@ -888,20 +892,18 @@ class InlineTextEditor(QWidget):
         self.hide()
         self.committed.emit(op)
 
+    def snapshot(self):
+        op = replace(self.op, new_text=self.edit.text())
+        fm = QFontMetrics(self.edit.font())
+        pt_w = max(1.0, fm.horizontalAdvance(op.new_text) / self._scale)
+        pt_h = max(op.orig_bbox.height(), op.font_size * 1.2)
+        op.hit_bbox = QRectF(op.origin.x(), op.origin.y() - op.font_size * 0.9, pt_w, pt_h)
+        return op
+
     def commit(self):
         if not self.op:
             return
-        self.op.new_text = self.edit.text()
-        fm = QFontMetrics(self.edit.font())
-        pt_w = max(1.0, fm.horizontalAdvance(self.op.new_text) / self._scale)
-        pt_h = max(self.op.orig_bbox.height(), self.op.font_size * 1.2)
-        self.op.hit_bbox = QRectF(
-            self.op.origin.x(),
-            self.op.origin.y() - self.op.font_size * 0.9,
-            pt_w,
-            pt_h,
-        )
-        op = self.op
+        op = self.snapshot()
         self.op = None
         self.hide()
         self.committed.emit(op)
