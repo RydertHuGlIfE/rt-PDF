@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui_icons import brand_icon, icon
-from toolkit import TOOLS
+from toolkit import FilenameLabel, TOOLS
 
 BG = "#111318"
 SURFACE = "#191c22"
@@ -44,29 +44,6 @@ def _preview(path, last_modified_ns):
         painter.drawImage(0, 0, doc.render(0, size))
     cover.setDevicePixelRatio(2)
     return cover, doc.pageCount()
-
-
-class FilenameLabel(QLabel):
-    """Keep both the beginning and the extension visible in narrow layouts."""
-
-    def __init__(self, text="", parent=None):
-        super().__init__(parent)
-        self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setText(text)
-
-    def setText(self, text):
-        self.setToolTip(text)
-        self._elide()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._elide()
-
-    def _elide(self):
-        super().setText(self.fontMetrics().elidedText(
-            self.toolTip(), Qt.TextElideMode.ElideMiddle, self.contentsRect().width()
-        ))
 
 
 class RecentFileRow(QFrame):
@@ -235,13 +212,6 @@ class HomePage(QWidget):
         self.btn_clear_recent.setCursor(Qt.PointingHandCursor)
         self.btn_clear_recent.clicked.connect(self.clear_recent_files)
         nav.addWidget(self.btn_clear_recent)
-        self.btn_organize = QPushButton(icon("pages"), " Organize pages…")
-        self.btn_organize.setFixedHeight(32)
-        self.btn_organize.setCursor(Qt.PointingHandCursor)
-        self.btn_organize.setToolTip("Choose a PDF to reorder, rotate or remove pages")
-        self.btn_organize.clicked.connect(lambda: self.toolRequested.emit("organize"))
-        self.btn_organize.hide()
-        nav.addWidget(self.btn_organize)
         main_layout.addLayout(nav)
         rule = QFrame()
         rule.setFixedHeight(1)
@@ -279,8 +249,11 @@ class HomePage(QWidget):
         tools_grid.setContentsMargins(0, 16, 6, 8)
         tools_grid.setSpacing(10)
 
-        for idx, (key, (title, description)) in enumerate(TOOLS.items()):
+        tools = {"organize": ("Organize pages", "Reorder, rotate, extract or delete pages."), **TOOLS}
+        for idx, (key, (title, description)) in enumerate(tools.items()):
             card = QPushButton(tools_container)
+            if key == "organize":
+                self.btn_organize = card
             card.setAccessibleName(title)
             card.setToolTip(description)
             card.setMinimumHeight(74)
@@ -315,12 +288,11 @@ class HomePage(QWidget):
                 layout.addWidget(label)
             card.clicked.connect(lambda checked=False, tool=key: self.toolRequested.emit(tool))
             tools_grid.addWidget(card, idx // 2, idx % 2)
-        tools_grid.setRowStretch((len(TOOLS) + 1) // 2, 1)
+        tools_grid.setRowStretch((len(tools) + 1) // 2, 1)
         tools_scroll.setWidget(tools_container)
         self.sections.addWidget(tools_scroll)
         self.sections.currentChanged.connect(lambda index: self.search_edit.setVisible(index == 0))
         self.sections.currentChanged.connect(lambda index: self.btn_clear_recent.setVisible(index == 0))
-        self.sections.currentChanged.connect(lambda index: self.btn_organize.setVisible(index == 1))
 
         main_layout.addWidget(self.sections, 1)
         self.refresh_recent_files()

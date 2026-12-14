@@ -1,9 +1,10 @@
-import os
+from html import escape
+from io import BytesIO
 from pathlib import Path
 import re
 
 import pymupdf
-from PIL import Image
+from PIL import Image, ImageOps
 from pypdf import PdfWriter, PdfReader, Transformation
 
 from pdf_compression import compress_pdf, compress_pdf_to_target
@@ -90,26 +91,23 @@ def split_pdf(input_path, output_dir=None, split_at=None, cut_points=None, range
 
 
 def convert_imagestopdf(image_input, output_pdf_path):
-    if isinstance(image_input, str):
-        image_paths = [image_input]
-    elif isinstance(image_input, list):
-        image_paths = image_input
-    else:
-        raise TypeError("image_input must be a string or a list of strings")
-
-    if not image_paths:
-        return False
-
-    first_image = Image.open(image_paths[0]).convert("RGB")
-    remaining_images = []
-    if len(image_paths) > 1:
-        for path in image_paths[1:]:
-            remaining_images.append(Image.open(path).convert("RGB"))
-        first_image.save(
-            output_pdf_path, "PDF", save_all=True, append_images=remaining_images
-        )
-    else:
-        first_image.save(output_pdf_path, "PDF")
+    """Embed JPEGs directly and process other images one at a time."""
+    paths = [image_input] if isinstance(image_input, (str, Path)) else image_input
+    if not paths:
+        raise ValueError("Choose at least one image.")
+    with pymupdf.open() as doc:
+        for path in paths:
+            with Image.open(path) as image:
+                if image.format in {"JPEG", "PNG"} and image.getexif().get(274, 1) == 1:
+                    page = doc.new_page(width=image.width, height=image.height)
+                    page.insert_image(page.rect, filename=str(path))
+                else:
+                    oriented = ImageOps.exif_transpose(image)
+                    page = doc.new_page(width=oriented.width, height=oriented.height)
+                    with BytesIO() as buffer:
+                        oriented.convert("RGBA").save(buffer, "PNG")
+                        page.insert_image(page.rect, stream=buffer.getvalue())
+        doc.save(output_pdf_path, deflate=True, garbage=3)
     return output_pdf_path
 
 
@@ -162,23 +160,16 @@ def extract_or_delete_pages(input_path: str, output_path: str, range_str: str, m
 
 def pdf_to_images(input_path: str, output_dir: str, fmt: str = "png", dpi: int = 150, range_str: str = ""):
     """Exports PDF pages as PNG or JPEG images."""
-    os.makedirs(output_dir, exist_ok=True)
-    base = os.path.splitext(os.path.basename(input_path))[0]
-    doc = pymupdf.open(input_path)
-    total = len(doc)
-    indices = (
-        expand_ranges_to_indices(range_str, total)
-        if range_str.strip()
-        else list(range(total))
-    )
+    folder = Path(output_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    base = Path(input_path).stem
     generated = []
-    for idx in indices:
-        page = doc[idx]
-        pix = page.get_pixmap(dpi=dpi)
-        out_file = os.path.join(output_dir, f"{base}_page_{idx + 1}.{fmt}")
-        pix.save(out_file)
-        generated.append(out_file)
-    doc.close()
+    with pymupdf.open(input_path) as doc:
+        indices = expand_ranges_to_indices(range_str, len(doc)) if range_str.strip() else range(len(doc))
+        for idx in indices:
+            out_file = folder / f"{base}_page_{idx + 1}.{fmt}"
+            doc[idx].get_pixmap(dpi=dpi).save(str(out_file))
+            generated.append(str(out_file))
     return generated
 
 
@@ -197,7 +188,9 @@ def protect_pdf(input_path: str, output_path: str, password: str):
 def unlock_pdf(input_path: str, output_path: str, password: str):
     """Removes password protection from an encrypted PDF."""
     with pymupdf.open(input_path) as doc:
-        if doc.needs_pass and not doc.authenticate(password):
+        if not doc.needs_pass:
+            raise ValueError("This PDF already opens without a password.")
+        if not doc.authenticate(password):
             raise ValueError("Incorrect password.")
         doc.save(output_path, encryption=pymupdf.PDF_ENCRYPT_NONE)
     return output_path
@@ -221,6 +214,115 @@ def export_text(input_path, output_path, range_str=""):
     Path(output_path).write_text(study_text(input_path, range_str), encoding="utf-8")
 
 
+def _page_characters(page):
+    # A text box query returns even slightly overlapping neighbouring lines.
+    # Test character centres instead, retaining the PDF's reading order.
+    flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    for block in page.get_text("rawdict", flags=flags)["blocks"]:
+        for line in block.get("lines", []):
+            for span in line["spans"]:
+                for char in span["chars"]:
+                    x0, y0, x1, y1 = char["bbox"]
+                    yield (x0 + x1) / 2, (y0 + y1) / 2, char["c"]
+
+
+def revision_entries(page):
+    """Collect marked passages and sticky notes, in visual page order."""
+    entries = []
+    characters = None
+    for mark in page.annots():
+        kind = mark.type[0]
+        quote = ""
+        if kind in (pymupdf.PDF_ANNOT_HIGHLIGHT, pymupdf.PDF_ANNOT_UNDERLINE):
+            if characters is None:
+                characters = list(_page_characters(page))
+            vertices = mark.vertices or []
+            lines = []
+            for i in range(0, len(vertices) - 3, 4):
+                quad = pymupdf.Quad(vertices[i:i + 4])
+                left, top, right, bottom = quad.rect
+                rectangular = quad.is_rectangular
+                line = "".join(c for x, y, c in characters
+                               if left <= x <= right and top <= y <= bottom
+                               and (rectangular or pymupdf.Point(x, y) in quad))
+                if line.strip():
+                    lines.append(line.strip())
+            quote = " ".join(lines)
+        elif kind != pymupdf.PDF_ANNOT_TEXT:
+            continue
+        comment = (mark.info.get("content") or "").strip()
+        if comment == quote:
+            comment = ""
+        if quote or comment:
+            rect = mark.rect * page.rotation_matrix
+            entries.append((rect.y0, rect.x0, quote, comment))
+    entries.sort(key=lambda entry: entry[:2])
+    return [(quote, comment) for _, _, quote, comment in entries]
+
+
+def revision_notes(input_path, range_str=""):
+    """Format passages with their original page numbers for a Markdown notebook."""
+    def literal(text):
+        # Treat content from the PDF as text, even in Markdown renderers.
+        return re.sub(r"([\\`*_\[\]~|])", r"\\\1", escape(" ".join(text.split()), quote=False))
+
+    sections = []
+    with pymupdf.open(input_path) as doc:
+        indices = expand_ranges_to_indices(range_str, len(doc)) if range_str.strip() else range(len(doc))
+        for index in indices:
+            entries = revision_entries(doc[index])
+            if not entries:
+                continue
+            sections.append(f"## Page {index + 1}")
+            for quote, comment in entries:
+                if quote:
+                    sections.append(f"> {literal(quote)}")
+                if comment:
+                    sections.append(f"**Note** {literal(comment)}")
+    if not sections:
+        raise ValueError("No saved text highlights, underlines or sticky notes on these pages. "
+                         "Freehand marks and image-only highlights have no text to copy.")
+    sections.insert(0, f"# {literal(Path(input_path).stem)}")
+    return "\n\n".join(sections) + "\n"
+
+
+def add_lecture_sheet(output, source, indices, per_sheet, original=None):
+    """Place vector slides beside writing lines, labelled by original page number."""
+    sheet = output.new_page(width=595, height=842)
+    top, margin, gap = 28, 28, 20
+    row_height = (sheet.rect.height - 2 * top + gap) / per_sheet
+    for row, index in enumerate(indices):
+        page = source[index]
+        if page.rotation:
+            page.remove_rotation()
+        y = top + row * row_height
+        area = pymupdf.Rect(margin, y + 18, 307, y + row_height - gap)
+        number = (original[row] if original is not None else index) + 1
+        sheet.insert_text((margin, y + 10), f"Page {number}", fontsize=10, fontname="hebo",
+                          color=(.24, .31, .4))
+        if page.get_contents():
+            sheet.show_pdf_page(area, source, index)
+        sheet.draw_rect(area, color=(.74, .78, .83), width=.6)
+        lines = sheet.new_shape()
+        for i in range(int(area.height // 21) + 1):
+            baseline = area.y1 - i * 21
+            lines.draw_line((area.x1 + gap, baseline), (sheet.rect.width - margin, baseline))
+        lines.finish(width=.55, color=(.67, .72, .78))
+        lines.commit()
+    return sheet
+
+
+def lecture_sheets(input_path, output_path, per_sheet=3, range_str=""):
+    if per_sheet not in (2, 3):
+        raise ValueError("Choose two or three slides per sheet.")
+    with pymupdf.open(input_path) as doc, pymupdf.open() as output:
+        indices = expand_ranges_to_indices(range_str, len(doc)) if range_str.strip() else range(len(doc))
+        doc.bake()
+        for i in range(0, len(indices), per_sheet):
+            add_lecture_sheet(output, doc, indices[i:i + per_sheet], per_sheet)
+        output.save(output_path, deflate=True, garbage=3)
+
+
 def stamp_page(page, number, position, watermark):
     """Place marks in visible page coordinates, including on rotated sheets."""
     width, height = page.rect.width, page.rect.height
@@ -232,11 +334,16 @@ def stamp_page(page, number, position, watermark):
                          color=(0.12, 0.17, 0.24), fill_opacity=opacity)
 
     if watermark:
-        if any(not 32 <= ord(char) <= 255 for char in watermark):
-            raise ValueError("Use Latin characters for the watermark.")
         size = min(height * 0.12, width * 0.78 / max(1, font.text_length(watermark, fontsize=1)))
-        x = (width - font.text_length(watermark, fontsize=size)) / 2
-        write(watermark, size, x, height / 2 + 0.34 * size, 0.22)
+        if watermark.isascii():
+            x = (width - font.text_length(watermark, fontsize=size)) / 2
+            write(watermark, size, x, height / 2 + 0.34 * size, 0.22)
+        else:
+            # Use MuPDF's shaping and fallback fonts for non-Latin text.
+            area = pymupdf.Rect(0, height / 2 - size * .65, width, height / 2 + size * .85)
+            css = f"body {{margin:0; text-align:center; font: {size}pt sans-serif; color:#1f2b3d}}"
+            page.insert_htmlbox(area * page.derotation_matrix, escape(watermark), css=css,
+                                rotate=page.rotation, opacity=.22)
     if position != "none":
         size = min(11, width / 18, height / 12)
         text = str(number)
@@ -253,6 +360,8 @@ def stamp_pdf(input_path, output_path, position="center", start=1, watermark="",
         indices = expand_ranges_to_indices(range_str, len(doc)) if range_str.strip() else range(len(doc))
         for number, index in enumerate(indices, start):
             stamp_page(doc[index], number, position, watermark.strip())
+        if not watermark.isascii():
+            doc.subset_fonts()
         doc.save(output_path, deflate=True, garbage=3, encryption=pymupdf.PDF_ENCRYPT_KEEP)
 
 

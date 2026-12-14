@@ -19,7 +19,7 @@ Designed around a clean, dark, canvas-first interface inspired by **Drawboard PD
 - **Dark pages** inverts page colors, including images, in the viewer, thumbnails and presentation. Saved files keep their original colors.
 - **Two pages** fits consecutive pages side by side. The arrows move one pair at a time. Click a page or its thumbnail to select it.
 - **Present** (`F5`) shows one page at a time in fullscreen, including pending edits. Use the arrow keys, Space, mouse, or scroll wheel to navigate. Move the pointer to reveal controls. Press `Esc` or `F5` to return to the last page shown.
-- **Organize pages** — Choose **PDF tools → Organize pages** on Home. For an open PDF, click **Organize** in the Pages sidebar or press `Ctrl+Shift+O`. Drag a thumbnail or use Earlier and Later to move it. Rotate, remove, or reset pages before saving a separate copy. The numbers identify the original pages. The new PDF opens in its own tab and includes pending text edits and annotations.
+- **Organize pages** — Choose **PDF tools → Organize pages** on Home. For an open PDF, click **Organize** in the Pages sidebar or press `Ctrl+Shift+O`. Drag a thumbnail or use Earlier and Later to move it. Select several pages with Ctrl or Shift, or enter a range and click **Select**. Rotate the selected pages, remove them, or use **Keep only** to extract them. Reset restores the initial page layout. The numbers identify the original pages. The new PDF opens in its own tab and includes pending text edits and annotations.
 - **Page Thumbnail Sidebar:** Collapsible (`F4`) live-rendered thumbnail strip synchronized with the active scroll position.
 - **Open PDF** (`Ctrl+O`) remembers the last folder and previews the selected PDF. Use Recent or a folder shortcut, type to filter names, or press `Ctrl+L` to paste a path. `Ctrl+H` shows hidden files. Use `Alt+Left`, `Alt+Right`, and `Alt+Up` to navigate.
 - **Drag & Drop + CLI Support:** Drop any `.pdf` onto the window or launch directly via `python main.py path/to/file.pdf`.
@@ -61,19 +61,30 @@ Drafts contain unencrypted edit data, including text, under `$XDG_CONFIG_HOME/rt
 - **Recent files** — Search by filename or look for the first-page preview. Click anywhere on a file row to open it. Hover over shortened names for the full filename. Use × to remove an entry or **Clear list** to clear recent files.
 - **Vertical tabs:** Click the layout button at the top left to switch between horizontal and vertical tabs.
 
-Press `Esc` or click **Back to PDF tools** to return to the tools list. The tool tab keeps its files, settings and results, and running jobs continue. If a dropdown, file picker or overwrite prompt is open, `Esc` dismisses it first.
+Press `Esc` or click **Back to PDF tools** to return to the tools list. Choosing the same tool again reopens its tab with your files, settings and results. Running jobs continue in the background. If a dropdown, file picker or overwrite prompt is open, `Esc` dismisses it first.
 
-**10 offline PDF tools**
-  1. **Merge PDFs** — Combine multiple PDFs into a single document.
-  2. **Split PDF** — Visual split preview bar supporting split at a specific page, multiple cut points, divide evenly, custom page ranges (e.g. `1-10, 11-29`), or burst every page into individual PDFs.
-  3. **Compress PDF** — Choose Lossless, Balanced, Strong, or a target size. Lossless packs objects, removes duplicates, and compresses streams and embedded fonts. Balanced and Strong also recompress photos, including smaller images embedded in slides, and reduce oversized scans. Target mode tries progressively smaller scans and reports the actual size. All modes keep the smallest candidate, including the original.
-  4. **Extract / Delete Pages** — Extract selected page ranges into a new PDF or strip unwanted pages.
-  5. **Rotate Pages** — Rotate all or specific page ranges by `90° CW`, `180°`, or `90° CCW`.
-  6. **PDF to Images** — Export all or selected pages to **PNG** or **JPEG** at `96`, `150`, or `300 DPI`.
-  7. **Images to PDF** — Convert `PNG`, `JPG`, `JPEG`, `BMP`, and `WebP` images into a PDF.
-  8. **Protect / Unlock PDF** — Encrypt PDFs with **AES-256** password protection or remove an existing password.
-  9. **Lecture handout** — Arrange two or four source pages per printable A4 sheet.
-  10. **Export study text** — Save selectable text from a page range to a UTF-8 file with page labels. Image-only scans require OCR first.
+### Working with files
+
+Choose a recent PDF, browse for a file, or drop files onto a tool. Preview the input, check the output count and edit the proposed filename before saving. Click the folder path to change the destination. By default the tool writes next to the first input. The tools work locally on saved files. Save any pending edits first when using a file from the reader. The organizer can include pending edits directly.
+
+Batches default to **ZIP archive**. Pick **Separate files** to save each result individually. A single result saves directly. The app blocks overwriting the inputs, asks before replacing an existing single output, and stops a batch if any of its filenames would collide.
+
+| PDF tool | What you can do |
+| --- | --- |
+| Organize pages | Drag pages into order, rotate groups, remove pages or keep just a selection. Save one organized copy. |
+| Merge PDFs | Add PDFs in stages, drag to reorder, remove mistakes and save one PDF. |
+| Split & extract | Split by parts, pick page ranges or save every page. Click the page strip to preview a page. Select **One PDF** to combine multiple ranges in the order entered. |
+| Compress PDF | Choose Balanced, Strong, Lossless or a target size. If the original is already within the target or cannot be reduced, no extra copy is saved. |
+| Export & study | Save images, copy selectable text, collect revision notes, or make lecture sheets. **A4 handout** fits the entire document onto fewer sheets with two or four pages per sheet. |
+| Images to PDF | Arrange PNG, JPEG, BMP and WebP images into one PDF. |
+| Page numbers & watermark | Set the first number, position and page range. Preview a text watermark alone or together with numbering. |
+| PDF password | Protect a copy with AES-256 or remove password protection using the existing password. |
+
+### Study workflows
+
+- **Extract a chapter** in **Split & extract → Page ranges**. When a PDF has bookmarks for multiple chapters, pick one to append its pages. The picker uses the first bookmark level with distinct starts. Each chapter ends on the page before the next one. You can edit the ranges before saving.
+- **Collect revision notes** in **Export & study → Revision notes**. Save your highlights first. Choose pages or leave the field blank for the whole PDF. Copy the notes or save a Markdown file with the original page numbers. This collects highlighted or underlined text, attached comments and sticky notes. Freehand strokes contain no selectable text, and image-only scans need OCR for text extraction.
+- **Print lecture sheets** in **Export & study → Lecture sheets**. Choose two or three slides per A4 sheet and optionally enter a page range. Preview the sheets with the arrows. The PDF includes the original page numbers and ruled space beside each slide.
 
 ---
 

@@ -74,13 +74,15 @@ class FileRow(QStyledItemDelegate):
 
 
 class PdfPicker(QDialog):
-    def __init__(self, parent=None, title="Open PDF"):
+    def __init__(self, parent=None, title="Open PDF", *, multiple=False):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(920, 560)
         self.setMinimumSize(620, 390)
         self.settings = QSettings("rt-PDF", "rt-PDF")
         self.result_path = ""
+        self.result_paths = []
+        self.multiple = multiple
         self.history = []
         self.position = -1
         self.setStyleSheet("""
@@ -182,6 +184,8 @@ class PdfPicker(QDialog):
         self.model = PdfFilter(self)
         self.files = QListView()
         self.files.setModel(self.model)
+        if multiple:
+            self.files.setSelectionMode(QListView.ExtendedSelection)
         self.files.setItemDelegate(FileRow(self.files))
         self.files.setUniformItemSizes(True)
         self.files.setEditTriggers(QListView.NoEditTriggers)
@@ -225,6 +229,8 @@ class PdfPicker(QDialog):
         self.open_button.setObjectName("Primary")
         self.open_button.setMinimumWidth(115)
         self.files.activated.connect(self._activate)
+        if multiple:
+            self.files.selectionModel().selectionChanged.connect(self._selected)
         self.files.selectionModel().currentChanged.connect(self._selected)
         self.search.textChanged.connect(self._filter)
         self.search.returnPressed.connect(self._activate)
@@ -382,8 +388,13 @@ class PdfPicker(QDialog):
             self.open_button.setText("Open folder")
             self.thumbnail.setPixmap(icon("folder", "#85b7ff").pixmap(62, 62))
             self.details.setText("Folder")
-        elif self.preview.isVisibleTo(self):
-            self.timer.start(90)
+        else:
+            if self.preview.isVisibleTo(self):
+                self.timer.start(90)
+            if self.multiple:
+                count = len(self.files.selectedIndexes())
+                self.open_button.setText(f"Add {count} PDFs" if count > 1 else "Add PDF")
+                self.status.setText("Ctrl or Shift to select multiple PDFs")
 
     def _render(self):
         index = self.files.currentIndex()
@@ -413,6 +424,15 @@ class PdfPicker(QDialog):
     def _activate(self, *_):
         index = self.files.currentIndex()
         if index.isValid() and index.parent() == self.files.rootIndex():
+            if self.multiple and not self.model.info(index).isDir():
+                selected = sorted(self.files.selectedIndexes(), key=lambda item: item.row())
+                paths = [self.model.info(item).absoluteFilePath() for item in selected
+                         if self.model.info(item).isFile()]
+                if paths:
+                    self.result_paths = paths
+                    self.result_path = paths[0]
+                    self.accept()
+                    return
             self._choose(Path(self.model.info(index).absoluteFilePath()))
 
     def _choose(self, path):
@@ -421,6 +441,7 @@ class PdfPicker(QDialog):
             self.files.setFocus()
         elif path.suffix.lower() == ".pdf" and path.is_file():
             self.result_path = str(path)
+            self.result_paths = [str(path)]
             self.accept()
         else:
             self.status.setText("Choose an existing PDF file")

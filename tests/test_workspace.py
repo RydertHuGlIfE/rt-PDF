@@ -77,7 +77,7 @@ class WorkspaceTest(unittest.TestCase):
         window = self.window
         window.vertical_action.setChecked(True)
         home = window.pages.currentWidget()
-        window.open_tool("rotate")
+        window.open_tool("export")
         tool = window.pages.currentWidget()
         window.new_tab()
         window.tabbar.setCurrentIndex(window.pages.indexOf(tool))
@@ -97,7 +97,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_escape_dismisses_nested_tool_controls_first(self):
         window = self.window
         home = window.pages.currentWidget()
-        window.open_tool("rotate")
+        window.open_tool("export")
         tool = window.pages.currentWidget()
         tool.mode.setFocus()
         self.app.processEvents()

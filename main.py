@@ -642,7 +642,7 @@ class PDFReader(QMainWindow):
         home = HomePage()
         home.openRequested.connect(self.open_pdf_in_current_tab)
         home.pdfSelected.connect(self.open_pdf_in_current_tab)
-        home.toolRequested.connect(self.open_tool)
+        home.toolRequested.connect(self._select_tool)
         self._insert(home, "Home")
         return home
 
@@ -656,6 +656,16 @@ class PDFReader(QMainWindow):
             home = self.new_tab()
         home.btn_tools_tab.click()
         home.btn_tools_tab.setFocus()
+
+    def _select_tool(self, tool):
+        # Return to the form left open with Back, including any running job.
+        for index in range(self.pages.count()):
+            page = self.pages.widget(index)
+            if isinstance(page, ToolPage) and page.tool == tool:
+                page.tools_home = self.pages.currentWidget()
+                self.tabbar.setCurrentIndex(index)
+                return
+        self.open_tool(tool)
 
     def open_tool(self, tool):
         if tool == "organize":
@@ -672,8 +682,8 @@ class PDFReader(QMainWindow):
                 self.organize(page)
             return
         page = ToolPage(tool)
-        origin = self.pages.currentWidget()
-        page.backRequested.connect(lambda: self._back_to_tools(origin))
+        page.tools_home = self.pages.currentWidget()
+        page.backRequested.connect(lambda: self._back_to_tools(page.tools_home))
         page.openResult.connect(self.open_document)
         page.pdfsCreated.connect(self._remember_files)
         self._insert(page, TOOLS[tool][0])

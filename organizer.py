@@ -2,15 +2,16 @@
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import Qt, QSize, QRect, QTimer
+from PySide6.QtCore import Qt, QSize, QRect, QTimer, QSignalBlocker
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QTransform, QShortcut
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QStyledItemDelegate, QVBoxLayout,
 )
 
 from annotation import save_pdf_copy
 from newui import ReorderList
+from pdf_ops import expand_ranges_to_indices
 from ui_icons import icon
 
 
@@ -37,7 +38,7 @@ class Organizer(QDialog):
         self.viewer = viewer
         self.output = None
         self.setWindowTitle("Organize pages")
-        self.resize(850, 600)
+        self.resize(850, 654)
         self.setStyleSheet("""
             QDialog { background: #15181f; }
             QLabel { color: #c4cede; }
@@ -46,6 +47,9 @@ class Organizer(QDialog):
             QPushButton:hover { background: #364456; }
             QPushButton:disabled { color: #798293; }
             QPushButton#Save { background: #296bdd; }
+            QLineEdit { background: #10141a; color: #e7ecf7; border: 1px solid #363e4e;
+                        border-radius: 6px; padding: 7px; }
+            QLineEdit:focus { border-color: #6d9fff; }
             QListWidget { background: #0f1217; border: 1px solid #303744; border-radius: 8px;
                           padding: 6px; color: #bfc9d9; outline: 0; }
             QListWidget::item { border-radius: 6px; padding: 8px; }
@@ -56,11 +60,14 @@ class Organizer(QDialog):
         root.setSpacing(12)
         row = QHBoxLayout()
         root.addLayout(row)
+        select_row = QHBoxLayout()
+        root.addLayout(select_row)
         self.grid = ReorderList()
         grid = self.grid
         grid.setViewMode(QListWidget.IconMode)
         grid.setResizeMode(QListWidget.Adjust)
         grid.setMovement(QListWidget.Static)
+        grid.setSelectionMode(QListWidget.ExtendedSelection)
         grid.setIconSize(QSize(126, 154))
         grid.setGridSize(QSize(150, 200))
         grid.setWordWrap(False)
@@ -81,13 +88,23 @@ class Organizer(QDialog):
         row.addStretch()
         self.earlier = button(row, "Earlier", lambda: grid.move_to(grid.currentRow() - 1), "back")
         self.later = button(row, "Later", lambda: grid.move_to(grid.currentRow() + 1), "forward")
-        button(row, "Rotate", self.rotate, "rotate")
+        self.turn = button(row, "Rotate", self.rotate, "rotate")
+        self.keep = button(row, "Keep only", self.keep_only)
         self.remove = button(row, "Remove", self.delete_page, "close")
         button(row, "Reset", self.reset)
-        QShortcut("Delete", self).activated.connect(self.delete_page)
+        delete = QShortcut("Delete", grid)
+        delete.setContext(Qt.WidgetShortcut)
+        delete.activated.connect(self.delete_page)
+        self.selection = QLineEdit()
+        self.selection.setPlaceholderText("Original page numbers, e.g. 1, 3–5")
+        self.selection.returnPressed.connect(self.select_range)
+        select_row.addWidget(self.selection, 1)
+        button(select_row, "Select", self.select_range)
+        self.feedback = QLabel()
+        select_row.addWidget(self.feedback)
         bottom = QHBoxLayout()
         root.addLayout(bottom)
-        hint = QLabel("Drag to reorder. Numbers refer to the original pages.")
+        hint = QLabel("Drag to reorder. Use Ctrl or Shift to select multiple pages.")
         hint.setWordWrap(True)
         bottom.addWidget(hint, 1)
         button(bottom, "Cancel", self.reject)
@@ -96,11 +113,13 @@ class Organizer(QDialog):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._render_next)
         grid.setItemDelegate(PagePreview(self))
+        grid.itemSelectionChanged.connect(self._update)
         grid.currentRowChanged.connect(self._update)
         grid.model().rowsMoved.connect(self._update)
         self.reset()
 
     def reset(self):
+        self.selection.clear()
         self.pending = {}
         self.items = []
         self.grid.clear()
@@ -122,9 +141,30 @@ class Organizer(QDialog):
         n = self.grid.count()
         i = self.grid.currentRow()
         self.count.setText(f"{n} page" if n == 1 else f"{n} pages")
-        self.earlier.setEnabled(i > 0)
-        self.later.setEnabled(0 <= i < n - 1)
-        self.remove.setEnabled(n > 1)
+        selected = len(self.grid.selectedItems())
+        self.feedback.setText(f"{selected} selected")
+        self.earlier.setEnabled(selected == 1 and i > 0)
+        self.later.setEnabled(selected == 1 and 0 <= i < n - 1)
+        self.turn.setEnabled(selected > 0)
+        self.remove.setEnabled(0 < selected < n)
+        self.keep.setEnabled(0 < selected < n)
+
+    def select_range(self):
+        try:
+            indices = expand_ranges_to_indices(self.selection.text(), len(self.items))
+            if not indices or any(self.items[i] is None for i in indices):
+                raise ValueError("Choose pages still in the grid.")
+        except ValueError as error:
+            self.feedback.setText(str(error))
+            return
+        with QSignalBlocker(self.grid):
+            self.grid.setCurrentItem(self.items[indices[0]])
+            self.grid.clearSelection()
+            for index in indices:
+                self.items[index].setSelected(True)
+        self.grid.scrollToItem(self.grid.currentItem())
+        self.grid.setFocus()
+        self._update()
 
     def _render_next(self):
         visible = self.grid.viewport().rect()
@@ -162,16 +202,27 @@ class Organizer(QDialog):
             item.setIcon(QIcon(pix))
 
     def rotate(self):
-        item = self.grid.currentItem()
-        index, angle = item.data(Qt.UserRole)
-        item.setData(Qt.UserRole, (index, (angle + 90) % 360))
-        self._update_icon(item)
+        for item in self.grid.selectedItems():
+            index, angle = item.data(Qt.UserRole)
+            item.setData(Qt.UserRole, (index, (angle + 90) % 360))
+            self._update_icon(item)
+
+    def keep_only(self):
+        self._remove_rows(selected=False)
 
     def delete_page(self):
-        if self.grid.count() <= 1:
+        self._remove_rows(selected=True)
+
+    def _remove_rows(self, selected):
+        rows = [i for i in range(self.grid.count()) if self.grid.item(i).isSelected() == selected]
+        if not rows or len(rows) == self.grid.count():
             return
-        item = self.grid.takeItem(self.grid.currentRow())
-        self.items[item.data(Qt.UserRole)[0]] = None
+        with QSignalBlocker(self.grid):
+            for row in reversed(rows):
+                item = self.grid.takeItem(row)
+                self.items[item.data(Qt.UserRole)[0]] = None
+            self.grid.setCurrentRow(min(rows[0], self.grid.count() - 1) if selected else 0)
+        self.selection.clear()
         self._update()
 
     def export(self, path):

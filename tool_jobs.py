@@ -26,8 +26,10 @@ def _publish_new_files(files):
 
 def run_job(tool, files, destination, options, replace_existing=False, delivery=None):
     source = files[0]
-    if tool == "text" and delivery == "clipboard":
-        return {"text": pdf.study_text(source, **options), "paths": [], "message": "Text copied."}
+    if tool in ("text", "notes") and delivery == "clipboard":
+        extract = pdf.revision_notes if tool == "notes" else pdf.study_text
+        return {"text": extract(source, **options), "paths": [],
+                "message": "Revision notes copied." if tool == "notes" else "Text copied."}
     dest = Path(destination)
     batch = tool in {"split", "images"}
     folder_output = batch and delivery in (None, "folder")
@@ -68,6 +70,10 @@ def run_job(tool, files, destination, options, replace_existing=False, delivery=
             message = f"{before / 1024:,.1f} → {after / 1024:,.1f} KiB ({1 - after / before:.1%} smaller). {message}".strip()
         elif tool == "handout":
             pdf.make_handout(source, out, **options)
+        elif tool == "lecture":
+            pdf.lecture_sheets(source, out, **options)
+        elif tool == "notes":
+            out.write_text(pdf.revision_notes(source, **options), encoding="utf-8")
         elif tool == "text":
             pdf.export_text(source, out, **options)
         else:
