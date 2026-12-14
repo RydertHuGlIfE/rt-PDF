@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 import pdf_ops as pdf
 
@@ -23,10 +24,16 @@ def _publish_new_files(files):
         raise
 
 
-def run_job(tool, files, destination, options, replace_existing=False):
+def run_job(tool, files, destination, options, replace_existing=False, delivery=None):
     source = files[0]
+    if tool == "text" and delivery == "clipboard":
+        return {"text": pdf.study_text(source, **options), "paths": [], "message": "Text copied."}
     dest = Path(destination)
-    folder_output = tool in {"split", "images"}
+    batch = tool in {"split", "images"}
+    folder_output = batch and delivery in (None, "folder")
+    if not folder_output and any(dest.resolve() == Path(f).resolve()
+                                 or (dest.exists() and dest.samefile(f)) for f in files):
+        raise ValueError("Choose a new filename to keep the input files intact.")
     parent = dest if folder_output else dest.parent
     message = ""
     with TemporaryDirectory(dir=parent, prefix=".rtpdf-job-") as tmp:
@@ -43,6 +50,8 @@ def run_job(tool, files, destination, options, replace_existing=False):
             pdf.extract_or_delete_pages(source, out, **options)
         elif tool == "rotate":
             pdf.rotate_pdf(source, out, **options)
+        elif tool == "stamp":
+            pdf.stamp_pdf(source, out, **options)
         elif tool == "security":
             operation = pdf.protect_pdf if options["protect"] else pdf.unlock_pdf
             operation(source, out, options["password"])
@@ -53,7 +62,9 @@ def run_job(tool, files, destination, options, replace_existing=False):
             else:
                 _, before, after = pdf.compress_pdf(source, out, **options)
             if before == after:
-                message = f"Original was the smallest candidate. {message}".strip()
+                reason = ("Already within the target size." if "target_size_mb" in options and met
+                          else "Could not reduce this PDF further.")
+                return {"paths": [], "message": f"{reason} No copy created."}
             message = f"{before / 1024:,.1f} → {after / 1024:,.1f} KiB ({1 - after / before:.1%} smaller). {message}".strip()
         elif tool == "handout":
             pdf.make_handout(source, out, **options)
@@ -69,6 +80,16 @@ def run_job(tool, files, destination, options, replace_existing=False):
             except FileExistsError as error:
                 raise ValueError("An output file already exists. Choose another folder.") from error
             return {"paths": [str(path) for _, path in outputs], "message": f"Saved {len(outputs)} files in {dest}"}
+        if batch:
+            if delivery == "zip":
+                with ZipFile(out, "w") as archive:
+                    for path in paths:
+                        archive.write(path, Path(path).name)
+                message = f"Packed {len(paths)} files into one ZIP."
+            elif delivery == "single" and len(paths) == 1:
+                out = Path(paths[0])
+            else:
+                raise ValueError("Choose a ZIP or folder for multiple files.")
         if replace_existing:
             os.replace(out, dest)
         else:

@@ -1,4 +1,8 @@
 import os
+from pathlib import Path
+import re
+
+import pymupdf
 from PIL import Image
 from pypdf import PdfWriter, PdfReader, Transformation
 
@@ -20,157 +24,69 @@ def merge_pdf(pdf_list, output_path):
 
 
 def parse_page_ranges(range_str: str, total_pages: int):
-    """
-    Parses a string like '1-10, 11-29, 30' into a list of (start, end) 1-based tuples.
-    """
+    """Read 1-based ranges without silently substituting the first or last page."""
     ranges = []
-    parts = [p.strip() for p in range_str.split(",") if p.strip()]
-
-    for part in parts:
-        if "-" in part:
-            sub = part.split("-", 1)
-            start_str = sub[0].strip()
-            end_str = sub[1].strip()
-            start = int(start_str) if start_str else 1
-            end = int(end_str) if end_str else total_pages
-        else:
-            start = int(part)
-            end = start
-
-        start = max(1, min(start, total_pages))
-        end = max(1, min(end, total_pages))
-        if start > end:
-            start, end = end, start
+    if not range_str.strip():
+        return ranges
+    for token in range_str.replace("–", "-").replace("—", "-").split(","):
+        token = token.strip()
+        if not re.fullmatch(r"[0-9]+|[0-9]*\s*-\s*[0-9]*", token) or token == "-":
+            raise ValueError("Enter page numbers or ranges, such as 1, 3-5.")
+        left, dash, right = token.partition("-")
+        start = int(left.strip() or 1)
+        end = int(right.strip() or total_pages) if dash else start
+        if not 1 <= start <= end <= total_pages:
+            raise ValueError(f"Choose ascending ranges between pages 1 and {total_pages}.")
         ranges.append((start, end))
-
     return ranges
 
 
 def expand_ranges_to_indices(range_str: str, total_pages: int):
-    """Expands a 1-based range string into a sorted list of unique 0-based page indices."""
-    indices = set()
-    for s, e in parse_page_ranges(range_str, total_pages):
-        for p in range(s - 1, e):
-            if 0 <= p < total_pages:
-                indices.add(p)
-    return sorted(indices)
+    ranges = parse_page_ranges(range_str, total_pages)
+    return sorted({i for start, end in ranges for i in range(start - 1, end)})
 
 
-def split_pdf_at_page(input_path: str, split_page: int, output_dir: str = None):
-    if not os.path.exists(input_path):
-        raise FileNotFoundError(f"File not found: {input_path}")
-
-    reader = PdfReader(input_path)
-    total_pages = len(reader.pages)
-    base_name = os.path.splitext(os.path.basename(input_path))[0]
-
-    if not output_dir:
-        output_dir = os.path.dirname(input_path) or "."
-    os.makedirs(output_dir, exist_ok=True)
-
-    split_page = max(1, min(split_page, total_pages - 1))
-    generated_files = []
-
-    w1 = PdfWriter()
-    for i in range(0, split_page):
-        w1.add_page(reader.pages[i])
-    p1_suffix = f"pg1-{split_page}" if split_page > 1 else "pg1"
-    f1 = os.path.join(output_dir, f"{base_name}_part1_{p1_suffix}.pdf")
-    with open(f1, "wb") as out:
-        w1.write(out)
-    generated_files.append(f1)
-
-    w2 = PdfWriter()
-    for i in range(split_page, total_pages):
-        w2.add_page(reader.pages[i])
-    p2_start = split_page + 1
-    p2_suffix = f"pg{p2_start}-{total_pages}" if p2_start < total_pages else f"pg{total_pages}"
-    f2 = os.path.join(output_dir, f"{base_name}_part2_{p2_suffix}.pdf")
-    with open(f2, "wb") as out:
-        w2.write(out)
-    generated_files.append(f2)
-
-    return generated_files
-
-
-def split_pdf_by_cut_points(input_path: str, cut_points: list, output_dir: str = None):
-    if not os.path.exists(input_path):
-        raise FileNotFoundError(f"File not found: {input_path}")
-
-    reader = PdfReader(input_path)
-    total_pages = len(reader.pages)
-
-    valid_cuts = sorted(list(set(
-        max(1, min(int(c), total_pages - 1)) for c in cut_points
-    )))
-    if not valid_cuts:
-        valid_cuts = [max(1, total_pages // 2)]
-
-    ranges = []
-    prev = 1
-    for cut in valid_cuts:
-        ranges.append((prev, cut))
-        prev = cut + 1
-    ranges.append((prev, total_pages))
-
-    return split_pdf_by_ranges(input_path, ranges, output_dir=output_dir)
-
-
-def split_pdf_by_ranges(input_path: str, page_ranges, output_dir: str = None):
-    if not os.path.exists(input_path):
-        raise FileNotFoundError(f"File not found: {input_path}")
-
-    reader = PdfReader(input_path)
-    total_pages = len(reader.pages)
-    base_name = os.path.splitext(os.path.basename(input_path))[0]
-
-    if not output_dir:
-        output_dir = os.path.dirname(input_path) or "."
-    os.makedirs(output_dir, exist_ok=True)
-
-    generated_files = []
-    for idx, (start, end) in enumerate(page_ranges):
-        writer = PdfWriter()
-        for p in range(start - 1, end):
-            if 0 <= p < total_pages:
-                writer.add_page(reader.pages[p])
-
-        range_suffix = f"pg{start}-{end}" if start != end else f"pg{start}"
-        filename = os.path.join(output_dir, f"{base_name}_part{idx + 1}_{range_suffix}.pdf")
-        with open(filename, "wb") as out:
-            writer.write(out)
-        generated_files.append(filename)
-
-    return generated_files
-
-
-def split_pdf(input_path, output_dir=None, split_at=None, cut_points=None, ranges=None):
-    if split_at is not None:
-        return split_pdf_at_page(input_path, split_at, output_dir=output_dir)
-    if cut_points is not None:
-        return split_pdf_by_cut_points(input_path, cut_points, output_dir=output_dir)
+def split_ranges(total, split_at=None, cut_points=None, ranges=None):
     if ranges is not None:
-        return split_pdf_by_ranges(input_path, ranges, output_dir=output_dir)
+        if not ranges or any(not 1 <= start <= end <= total for start, end in ranges):
+            raise ValueError(f"Choose ranges between pages 1 and {total}.")
+        return ranges
+    if split_at is not None:
+        cut_points = [split_at]
+    if cut_points is None:
+        return [(i, i) for i in range(1, total + 1)]
+    cuts = sorted(set(cut_points))
+    if not cuts or cuts[0] < 1 or cuts[-1] >= total or len(cuts) != len(cut_points):
+        raise ValueError(f"Enter distinct cut points between 1 and {total - 1}.")
+    return [(a + 1, b) for a, b in zip([0, *cuts], [*cuts, total])]
 
-    if not os.path.exists(input_path):
-        raise FileNotFoundError(f"File not found: {input_path}")
 
-    reader = PdfReader(input_path)
-    base_name = os.path.splitext(os.path.basename(input_path))[0]
-    if not output_dir:
-        output_dir = os.path.dirname(input_path) or "."
-    os.makedirs(output_dir, exist_ok=True)
-
-    generated_files = []
-    for page_num, page in enumerate(reader.pages):
+def split_pdf(input_path, output_dir=None, split_at=None, cut_points=None, ranges=None, combine=False):
+    source = Path(input_path)
+    folder = Path(output_dir or source.parent)
+    folder.mkdir(parents=True, exist_ok=True)
+    reader = PdfReader(source)
+    parts = split_ranges(len(reader.pages), split_at, cut_points, ranges)
+    individual = ranges is None and split_at is None and cut_points is None
+    if combine:
+        out = folder / f"{source.stem}_extract.pdf"
         writer = PdfWriter()
-        writer.add_page(page)
-        output_filename = os.path.join(output_dir, f"{base_name}_page_{page_num + 1}.pdf")
-        with open(output_filename, "wb") as output_file:
-            writer.write(output_file)
-        generated_files.append(output_filename)
-
-    return generated_files
+        for start, end in parts:
+            for index in range(start - 1, end):
+                writer.add_page(reader.pages[index])
+        writer.write(out)
+        return [str(out)]
+    files = []
+    for part, (start, end) in enumerate(parts, 1):
+        writer = PdfWriter()
+        for index in range(start - 1, end):
+            writer.add_page(reader.pages[index])
+        suffix = f"{start}-{end}" if start != end else str(start)
+        name = f"page_{start}" if individual else f"part{part}_pg{suffix}"
+        out = folder / f"{source.stem}_{name}.pdf"
+        writer.write(out)
+        files.append(str(out))
+    return files
 
 
 def convert_imagestopdf(image_input, output_pdf_path):
@@ -248,7 +164,6 @@ def pdf_to_images(input_path: str, output_dir: str, fmt: str = "png", dpi: int =
     """Exports PDF pages as PNG or JPEG images."""
     os.makedirs(output_dir, exist_ok=True)
     base = os.path.splitext(os.path.basename(input_path))[0]
-    import pymupdf
     doc = pymupdf.open(input_path)
     total = len(doc)
     indices = (
@@ -271,7 +186,6 @@ def protect_pdf(input_path: str, output_path: str, password: str):
     """Encrypts a PDF with AES-256."""
     if not password:
         raise ValueError("Password cannot be empty.")
-    import pymupdf
     with pymupdf.open(input_path) as doc:
         if doc.needs_pass:
             raise ValueError("Unlock the PDF before setting a new password.")
@@ -282,7 +196,6 @@ def protect_pdf(input_path: str, output_path: str, password: str):
 
 def unlock_pdf(input_path: str, output_path: str, password: str):
     """Removes password protection from an encrypted PDF."""
-    import pymupdf
     with pymupdf.open(input_path) as doc:
         if doc.needs_pass and not doc.authenticate(password):
             raise ValueError("Incorrect password.")
@@ -290,18 +203,57 @@ def unlock_pdf(input_path: str, output_path: str, password: str):
     return output_path
 
 
-def export_text(input_path, output_path, range_str=""):
+def study_text(input_path, range_str=""):
     reader = PdfReader(input_path)
     indices = (expand_ranges_to_indices(range_str, len(reader.pages))
                if range_str.strip() else range(len(reader.pages)))
-    found_text = False
-    with open(output_path, "w", encoding="utf-8") as out:
-        for i in indices:
-            text = reader.pages[i].extract_text() or ""
-            found_text |= bool(text.strip())
-            out.write(f"Page {i + 1}\n{text.strip()}\n\n")
-    if not found_text:
+    sections = []
+    for i in indices:
+        text = (reader.pages[i].extract_text() or "").strip()
+        if text:
+            sections.append(f"Page {i + 1}\n{text}")
+    if not sections:
         raise ValueError("These pages have no selectable text. Scanned pages need OCR first.")
+    return "\n\n".join(sections) + "\n"
+
+
+def export_text(input_path, output_path, range_str=""):
+    Path(output_path).write_text(study_text(input_path, range_str), encoding="utf-8")
+
+
+def stamp_page(page, number, position, watermark):
+    """Place marks in visible page coordinates, including on rotated sheets."""
+    width, height = page.rect.width, page.rect.height
+    font = pymupdf.Font("helv")
+
+    def write(text, size, x, y, opacity):
+        origin = pymupdf.Point(x, y) * page.derotation_matrix
+        page.insert_text(origin, text, fontname="helv", fontsize=size, rotate=page.rotation,
+                         color=(0.12, 0.17, 0.24), fill_opacity=opacity)
+
+    if watermark:
+        if any(not 32 <= ord(char) <= 255 for char in watermark):
+            raise ValueError("Use Latin characters for the watermark.")
+        size = min(height * 0.12, width * 0.78 / max(1, font.text_length(watermark, fontsize=1)))
+        x = (width - font.text_length(watermark, fontsize=size)) / 2
+        write(watermark, size, x, height / 2 + 0.34 * size, 0.22)
+    if position != "none":
+        size = min(11, width / 18, height / 12)
+        text = str(number)
+        length = font.text_length(text, fontsize=size)
+        x = (width - length) / 2 if position == "center" else width - 2 * size - length
+        y = 2 * size if position == "top" else height - 1.5 * size
+        write(text, size, x, y, 1)
+
+
+def stamp_pdf(input_path, output_path, position="center", start=1, watermark="", range_str=""):
+    if position == "none" and not watermark.strip():
+        raise ValueError("Enter a watermark or turn on page numbers.")
+    with pymupdf.open(input_path) as doc:
+        indices = expand_ranges_to_indices(range_str, len(doc)) if range_str.strip() else range(len(doc))
+        for number, index in enumerate(indices, start):
+            stamp_page(doc[index], number, position, watermark.strip())
+        doc.save(output_path, deflate=True, garbage=3, encryption=pymupdf.PDF_ENCRYPT_KEEP)
 
 
 def make_handout(input_path, output_path, per_sheet=2):
