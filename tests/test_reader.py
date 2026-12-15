@@ -582,6 +582,47 @@ os._exit(0)
         self.drag(a, self.point(40, 34), Qt.MiddleButton)
         self.assertGreater(self.v.verticalScrollBar().value(), 0)
 
+    def test_page_cache_budget_during_reading_zoom_and_tab_close(self):
+        path = self.root / "long.pdf"
+        with pymupdf.open() as doc:
+            for i in range(40):
+                doc.new_page(width=500, height=800).insert_text((40, 60), str(i))
+            doc.save(path)
+        page = self.w.open_document(str(path))
+        v = page.viewer
+        v.set_zoom(1.0)
+        QTest.qWait(180)
+        # Use the actual rendered size so the limit also exercises display scaling.
+        v.PAGE_CACHE_BYTES = 2 * v._cache[0][1].sizeInBytes()
+        for i in (0, 1, 2, 12, 20, 29, 30, 31, 38, 4):
+            v.scroll_to_page(i, animate=False)
+            # Keep subpixel rounding at the previous page boundary out of view.
+            v.verticalScrollBar().setValue(v.verticalScrollBar().value() + 32)
+            self.wait()
+            self.assertEqual(v._visible, {i})
+            v._prefetch()
+            v._prefetch()
+            self.assertEqual(set(v._cache), {i, i + 1})
+            self.assertLessEqual(sum(img.sizeInBytes() for _, img in v._cache.values()),
+                                 v.PAGE_CACHE_BYTES)
+
+        v.set_zoom(1.6)
+        QTest.qWait(180)
+        self.assertEqual(set(v._cache), v._visible)
+        self.assertGreater(v._cache[v.current_page][1].sizeInBytes(), v.PAGE_CACHE_BYTES)
+        self.w.close_tab(self.w.tabbar.currentIndex())
+        self.wait()
+        # The Python wrapper is still referenced here after Qt destroys its tab.
+        self.assertFalse(v._cache)
+
+    def test_page_cache_keeps_visible_spread_over_budget(self):
+        self.v.PAGE_CACHE_BYTES = 1
+        self.page.btn_spread.click()
+        QTest.qWait(180)
+        self.assertTrue({0, 1}.issubset(self.v._visible))
+        self.assertEqual(set(self.v._cache), self.v._visible)
+        self.assertTrue(all(not image.isNull() for _, image in self.v._cache.values()))
+
     def test_spread_selection_search_zoom_dark_presentation(self):
         p, v = self.page, self.v
         p.btn_spread.click()

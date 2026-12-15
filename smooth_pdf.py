@@ -38,6 +38,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
     MIN_ZOOM = 0.25
     MAX_ZOOM = 5.0
     GAP = 14
+    PAGE_CACHE_BYTES = 64 * 1024 * 1024
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -52,6 +53,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.fit_mode = True
 
         self._cache = {}
+        # Python callbacks can outlive the Qt tab until the next collection.
+        self.destroyed.connect(self._cache.clear)
         self.dark_pages = False
         self.focus_mode = False
         self.columns = 1
@@ -635,9 +638,13 @@ class SmoothPdfViewer(QAbstractScrollArea):
         hb.setRange(0, max(0, int(self._total_w - vp.width())))
         hb.setPageStep(vp.width())
 
+    @staticmethod
+    def _render_size(w, h, dpr):
+        return QSize(max(1, round(w * dpr)), max(1, round(h * dpr)))
+
     def _render(self, i, w, h):
         dpr = self.devicePixelRatioF()
-        img = self.doc.render(i, QSize(max(1, round(w * dpr)), max(1, round(h * dpr))))
+        img = self.doc.render(i, self._render_size(w, h, dpr))
         img.setDevicePixelRatio(dpr)
         self._cache[i] = (self.zoom, img)
         return img
@@ -650,6 +657,29 @@ class SmoothPdfViewer(QAbstractScrollArea):
             return entry[1]
         return self._render(i, w, h)
 
+    def _prefetch_candidates(self):
+        """Keep visible pages at full resolution. Spend the remaining bytes on nearby pages."""
+        if not self._visible:
+            return
+        remaining = self.PAGE_CACHE_BYTES - sum(
+            self._cache[i][1].sizeInBytes() for i in self._visible if i in self._cache
+        )
+        if remaining <= 0:
+            return
+        first, last = min(self._visible), max(self._visible)
+        dpr = self.devicePixelRatioF()
+        for distance in (1, 2):
+            for i in (last + distance, first - distance):
+                if not 0 <= i < len(self._pages):
+                    continue
+                rect = self._screen_rect(i)
+                pixels = self._render_size(rect.width(), rect.height(), dpr)
+                # Qt PDF renders 32-bit images. Check before allocating one.
+                cost = 4 * pixels.width() * pixels.height()
+                if cost <= remaining:
+                    remaining -= cost
+                    yield i
+
     def _prefetch(self):
         if (
             not self.isVisible()
@@ -660,9 +690,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
             or self._pan is not None
         ):
             return
-        lo = max(min(self._visible) - 2, 0)
-        hi = min(max(self._visible) + 2, len(self._pages) - 1)
-        for i in range(lo, hi + 1):
+        for i in self._prefetch_candidates():
             e = self._cache.get(i)
             if e is None or e[0] != self.zoom:
                 rect = self._screen_rect(i)
@@ -773,8 +801,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self.pageChanged.emit(active_page)
 
         self._visible = visible
-        if len(self._cache) > 30:
-            for k in [k for k in self._cache if k not in visible]:
+        neighbors = set(self._prefetch_candidates())
+        for k in self._cache.keys() - visible:
+            if k not in neighbors or self._cache[k][0] != self.zoom:
                 del self._cache[k]
         if not self._prefetch_timer.isActive():
             self._prefetch_timer.start()
