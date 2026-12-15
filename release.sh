@@ -17,7 +17,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/$name"
 bash ./install.sh --list-files > "$stage/manifest"
 while IFS= read -r file; do
-    install -m 644 "$file" "$stage/$name/$file"
+    install -D -m 644 "$file" "$stage/$name/$file"
 done < "$stage/manifest"
 for file in install.sh logo.sh release.sh; do
     bash -n "$file"

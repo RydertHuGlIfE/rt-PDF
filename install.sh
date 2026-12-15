@@ -9,17 +9,31 @@ files=(
     smooth_pdf.py split_dialog.py study.py text_editor.py tool_jobs.py toolkit.py
     ui_icons.py workspace.py LICENSE README.md requirements.txt
 )
+# Preserve the README's relative links without bundling other local captures.
+for shot in docs/screenshots/{reader,split-view,editing,radial,wheel,tools,organize,lecture-sheets,settings}.png; do
+    if [[ -f "$root/$shot" ]]; then files+=("$shot"); fi
+done
 isolated=true
+path_mode=auto
+if [[ ${1:-} == --no-path ]]; then
+    path_mode=skip
+    shift
+fi
 case "${1:-}" in
     --list-files) printf '%s\n' "${files[@]}"; exit 0 ;;
+    --setup-path)
+        [[ $# == 1 && $path_mode == auto ]] || { echo "Usage: ./install.sh --setup-path" >&2; exit 2; }
+        path_mode=only ;;
     --use-python)
         [[ $# == 2 ]] || { echo "Usage: ./install.sh --use-python /path/to/python" >&2; exit 2; }
         isolated=false
         python=$2 ;;
     -h|--help)
-        echo "Usage: ./install.sh [--use-python PATH]"
-        echo "Default: install dependencies into a private virtual environment."
+        echo "Usage: ./install.sh [--no-path] [--use-python PATH]"
+        echo "Default: install in a private Python environment and enable the rt-pdf command."
         echo "Use --use-python for an existing Python with all dependencies installed."
+        echo "Use --no-path to leave shell and login settings unchanged."
+        echo "Use --setup-path alone to enable rt-pdf for an existing installation."
         exit 0 ;;
     "") python=${PYTHON:-python3} ;;
     *) echo "Unknown option. Run ./install.sh --help" >&2; exit 2 ;;
@@ -32,6 +46,59 @@ icons="$data/icons/hicolor/256x256/apps"
 if [[ "$data" != /* || "$HOME" != /* || "$HOME" == *$'\n'* ]]; then
     echo "HOME and XDG_DATA_HOME must be absolute paths." >&2
     exit 1
+fi
+
+# Installs run in a child process. New terminals need the launcher on their own
+# PATH, including those which start without a POSIX login shell.
+add_path_entry() {
+    local file=$1 entry=$2
+    if [[ "$file" != /* || -L "$file" || ( -e "$file" && ! -f "$file" ) ]]; then
+        printf 'Skipping shell configuration %s\n' "$file" >&2
+        return
+    fi
+    if [[ -f "$file" ]] && grep -Fqx -- "$entry" "$file"; then
+        return
+    fi
+    mkdir -p -- "${file%/*}"
+    printf '\n# rt-PDF terminal launcher\n%s\n' "$entry" >> "$file"
+    printf 'Enabled rt-pdf in %s\n' "$file"
+}
+
+setup_terminal_path() {
+    local config=${XDG_CONFIG_HOME:-"$HOME/.config"} profile
+    # Preserve command precedence and handle login profiles that source .bashrc.
+    local entry='case ":${PATH-}:" in *":$HOME/.local/bin:"*) ;; *) export PATH="${PATH:+$PATH:}$HOME/.local/bin" ;; esac'
+    add_path_entry "$HOME/.profile" "$entry"
+    add_path_entry "$HOME/.bashrc" "$entry"
+    # Creating a Bash-specific login file would shadow an existing .profile.
+    for profile in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+        if [[ -f "$profile" ]]; then
+            add_path_entry "$profile" "$entry"
+            break
+        fi
+    done
+    if command -v zsh >/dev/null; then
+        add_path_entry "${ZDOTDIR:-$HOME}/.zshenv" "$entry"
+    fi
+    if command -v fish >/dev/null; then
+        add_path_entry "$config/fish/conf.d/rt-pdf.fish" \
+            'contains -- "$HOME/.local/bin" $PATH; or set -gx PATH $PATH "$HOME/.local/bin"'
+    fi
+    # Other shells can inherit PATH from the desktop's systemd user session.
+    if command -v systemctl >/dev/null; then
+        add_path_entry "$config/environment.d/90-rt-pdf.conf" 'PATH=${PATH}:${HOME}/.local/bin'
+    fi
+    if [[ ":${PATH}:" == *":$bin:"* ]]; then
+        echo "Run rt-pdf to open the reader."
+    else
+        echo "Open a new terminal and run rt-pdf. In this terminal, run $bin/rt-pdf."
+    fi
+}
+
+if [[ $path_mode == only ]]; then
+    [[ -x "$bin/rt-pdf" ]] || { echo "Install rt-PDF first with ./install.sh." >&2; exit 1; }
+    setup_terminal_path
+    exit 0
 fi
 command -v "$python" >/dev/null || { echo "Install Python 3.10 or newer first." >&2; exit 1; }
 # Keep a venv interpreter's path, even when it is a symlink to the system Python.
@@ -55,7 +122,7 @@ fi
 # Prepare a complete copy before updating the launchers.
 stage=$(mktemp -d "$base/.install.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-for file in "${files[@]}"; do install -m 644 "$root/$file" "$stage/$file"; done
+for file in "${files[@]}"; do install -D -m 644 "$root/$file" "$stage/$file"; done
 RT_PDF_PYTHON="$python" bash "$root/logo.sh" "$stage/logo.png"
 {
     echo '#!/usr/bin/env bash'
@@ -83,7 +150,7 @@ StartupNotify=true
 """, encoding="utf-8")
 PY
 install -d "$base/app"
-for file in "${files[@]}" logo.png; do install -m 644 "$stage/$file" "$base/app/$file"; done
+for file in "${files[@]}" logo.png; do install -D -m 644 "$stage/$file" "$base/app/$file"; done
 "$python" -m compileall -q "$base/app"
 install -m 644 "$stage/logo.png" "$icons/rt-pdf.png"
 install -m 755 "$stage/rt-pdf" "$bin/rt-pdf"
@@ -92,3 +159,7 @@ if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$data/applications" || true
 fi
 echo "Installed rt-PDF. Open it from your applications menu or run $bin/rt-pdf."
+# The installer may inherit a temporary PATH that other shells don't share.
+if [[ $path_mode == auto ]]; then
+    setup_terminal_path
+fi

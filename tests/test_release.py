@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -27,8 +28,10 @@ class ReleaseTests(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.data),
                         XDG_CONFIG_HOME=str(self.home / ".config"), RT_PDF_PYTHON=sys.executable,
                         QT_QPA_PLATFORM="offscreen", PYTHONPATH="", PIP_NO_INDEX="1")
+        self.env.pop("ZDOTDIR", None)
         files = self.command("bash", ROOT / "install.sh", "--list-files").stdout.splitlines()
         for name in files + ["install.sh", "logo.sh", "release.sh"]:
+            (self.src / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, self.src / name)
 
     def command(self, *args, check=True, cwd=None):
@@ -53,7 +56,8 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(icon.getpixel((128, 128)), (255, 0, 0, 255))
 
     def test_build_extract_and_install(self):
-        for name in (".env", "private.pdf", "debug.py"):
+        private_files = (".env", "private.pdf", "debug.py", "docs/screenshots/private.png")
+        for name in private_files:
             (self.src / name).write_text("private")
         Image.new("RGBA", (64, 64), "blue").save(self.src / "logo.ico")
         name = "rt-PDF-v1.2.3"
@@ -68,7 +72,7 @@ class ReleaseTests(unittest.TestCase):
             paths = set(bundle.getnames())
             self.assertTrue(all(p == name or p.startswith(name + "/") for p in paths))
             self.assertIn(f"{name}/logo.ico", paths)
-            for private in (".env", "private.pdf", "debug.py"):
+            for private in private_files:
                 self.assertNotIn(f"{name}/{private}", paths)
             for script in ("logo.sh", "install.sh", "release.sh"):
                 self.assertTrue(bundle.getmember(f"{name}/{script}").mode & 0o111)
@@ -77,9 +81,15 @@ class ReleaseTests(unittest.TestCase):
         launcher = self.home / ".local/bin/rt-pdf"
         self.assertTrue(os.access(launcher, os.X_OK))
         self.command("bash", "-n", launcher)
-        self.assertTrue((self.data / "rt-pdf/app/study.py").is_file())
-        for module in ("material.py", "appearance.py", "preferences.py"):
-            self.assertTrue((self.data / "rt-pdf/app" / module).is_file())
+        app = self.data / "rt-pdf/app"
+        for module in ("study.py", "material.py", "appearance.py", "preferences.py"):
+            self.assertTrue((app / module).is_file())
+        readme = (app / "README.md").read_text(encoding="utf-8")
+        screenshots = re.findall(r"!\[[^\]]*\]\((docs/screenshots/[^)]+)\)", readme)
+        self.assertTrue(screenshots)
+        for path in screenshots:
+            with Image.open(app / path) as image:
+                image.verify()
         desktop = self.data / "applications/rt-pdf.desktop"
         self.assertIn(f'Exec="{launcher}" %f', desktop.read_text())
         if shutil.which("desktop-file-validate"):
@@ -87,4 +97,48 @@ class ReleaseTests(unittest.TestCase):
         with Image.open(self.data / "icons/hicolor/256x256/apps/rt-pdf.png") as icon:
             self.assertEqual(icon.size, (256, 256))
             self.assertEqual(icon.getpixel((128, 128)), (0, 0, 255, 255))
+
+    def test_terminal_command_across_shells(self):
+        self.home.mkdir()
+        self.env["ZDOTDIR"] = str(self.home / "zsh settings")
+        bashrc = self.home / ".bashrc"
+        bashrc.write_text("# existing preferences")
+        (self.home / ".bash_profile").write_text('. "$HOME/.bashrc"\n')
+        original_path = self.env["PATH"]
+        self.env["PATH"] = f"{self.home}/.local/bin:{original_path}"
+        self.command("./install.sh", "--use-python", sys.executable)
+        self.env["PATH"] = original_path
+        self.assertTrue(bashrc.read_text().startswith("# existing preferences\n"))
+
+        configs = (".profile", ".bashrc", ".bash_profile", "zsh settings/.zshenv",
+                   ".config/fish/conf.d/rt-pdf.fish", ".config/environment.d/90-rt-pdf.conf")
+        before = {p: p.read_bytes() for p in map(self.home.joinpath, configs) if p.is_file()}
+        self.command("./install.sh", "--use-python", sys.executable)
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+        # Check discovery and argument forwarding without starting a GUI.
+        entry = self.data / "rt-pdf/app/main.py"
+        entry.write_text("import sys\nprint(repr(sys.argv[1:]))\n")
+        launcher = self.home / ".local/bin/rt-pdf"
+        for shell, option in (("sh", "-lc"), ("bash", "-ic"), ("bash", "-lc"),
+                              ("zsh", "-ic"), ("fish", "-ic")):
+            if not shutil.which(shell):
+                continue
+            with self.subTest(shell=shell, option=option):
+                output = self.command(shell, option, 'command -v rt-pdf; rt-pdf "lecture notes.pdf"').stdout
+                self.assertIn(str(launcher), output)
+                self.assertIn("['lecture notes.pdf']", output)
+
+    def test_terminal_path_opt_out_and_existing_install(self):
+        self.command("./install.sh", "--no-path", "--use-python", sys.executable)
+        self.assertFalse((self.home / ".bashrc").exists())
+        self.assertFalse((self.home / ".profile").exists())
+        self.assertFalse((self.home / ".config/fish/conf.d/rt-pdf.fish").exists())
+        launcher = self.home / ".local/bin/rt-pdf"
+        original = launcher.stat().st_mtime_ns
+        self.command("./install.sh", "--setup-path")
+        self.assertEqual(launcher.stat().st_mtime_ns, original)
+        self.assertFalse((self.home / ".bash_profile").exists())
+        path = self.command("sh", "-c", '. "$HOME/.profile"; . "$HOME/.profile"; echo "$PATH"')
+        self.assertEqual(path.stdout.strip().split(":").count(str(launcher.parent)), 1)
 
