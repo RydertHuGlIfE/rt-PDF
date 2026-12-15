@@ -18,6 +18,7 @@ A fast, lightweight, native Linux PDF reader, inline text editor, annotator, and
 - **Floating Bottom HUD:** Compact floating pill over the bottom-center of the canvas for page jumping, previous/next page stepping, and zoom control.
 - **Dark pages** inverts page colors, including images, in the viewer, thumbnails and presentation. Saved files keep their original colors.
 - **Two pages** fits consecutive pages side by side. The arrows move one pair at a time. Click a page or its thumbnail to select it.
+- **Focus mode** — Press `F11` or use the fullscreen button beside **Split view** to hide the tabs, sidebars and toolbars. Keep scrolling, selecting text, zooming or searching with `Ctrl+F`, even in split view. Press `Esc` or `F11` to restore your layout at the current reading position. If search is open, the first `Esc` closes it.
 - **Present** (`F5`) shows one page at a time in fullscreen, including pending edits. Use the arrow keys, Space, mouse, or scroll wheel to navigate. Move the pointer to reveal controls. Press `Esc` or `F5` to return to the last page shown.
 - **Organize pages** — Choose **PDF tools → Organize pages** on Home. For an open PDF, click **Organize** in the Pages sidebar or press `Ctrl+Shift+O`. Drag a thumbnail or use Earlier and Later to move it. Select several pages with Ctrl or Shift, or enter a range and click **Select**. Rotate the selected pages, remove them, or use **Keep only** to extract them. Reset restores the initial page layout. The numbers identify the original pages. The new PDF opens in its own tab and includes pending text edits and annotations.
 - **Pages and Study** share one collapsible sidebar. Press `F4` to show or hide it and `F6` to open or close Study.
@@ -121,6 +122,7 @@ Batches default to **ZIP archive**. Pick **Separate files** to save each result 
 | `Alt + 1…9` | Switch to a tab |
 | `F4` | Show or hide the Pages and Study sidebar |
 | `F5` | Start or exit fullscreen presentation |
+| `F11` | Enter or leave Focus mode for continuous reading |
 | `F6` | Open or close Study |
 | `Ctrl + D` | Add or remove a local bookmark |
 | `Ctrl + Enter` *(in a note)* | Apply the note |

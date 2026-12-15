@@ -53,6 +53,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
         self._cache = {}
         self.dark_pages = False
+        self.focus_mode = False
         self.columns = 1
         self._sizes = []
         self._pages = []
@@ -127,7 +128,6 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
         self._sharp = QTimer(self)
         self._sharp.setSingleShot(True)
-        self._sharp.setInterval(120)
         self._sharp.timeout.connect(self.viewport().update)
 
         self._prefetch_timer = QTimer(self)
@@ -206,6 +206,17 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.dark_pages = enabled
         self.viewport().update()
 
+    def set_focus_mode(self, enabled):
+        self.focus_mode = enabled
+        # The window and its controls resize in separate events. Reuse the last
+        # frame while they settle, then render once at the new fit width.
+        if self.fit_mode:
+            self._sharp.start(50)
+        policy = Qt.ScrollBarAlwaysOff if enabled else Qt.ScrollBarAsNeeded
+        self.setVerticalScrollBarPolicy(policy)
+        self.setHorizontalScrollBarPolicy(policy)
+        self._position_hud()
+
     def set_two_page(self, enabled):
         page = self.current_page
         self.columns = 2 if enabled else 1
@@ -250,7 +261,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.hud.set_zoom(self.zoom)
 
         self._apply_scroll_values(rx * self._total_w - ax, ry * self._total_h - ay)
-        self._sharp.start()
+        self._sharp.start(120)
         vp.update()
 
     def fit_width(self):
@@ -258,7 +269,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.inline_editor.commit()
         self.fit_mode = True
         self._apply_fit()
-        self._sharp.start()
+        self._sharp.start(120)
         self.viewport().update()
 
     def scroll_to_page(self, page_index: int, *, animate=True):
@@ -523,6 +534,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
                 QApplication.clipboard().setText(text)
                 return
         if event.key() == Qt.Key.Key_Escape:
+            if self.focus_mode and not self.find_bar.isVisible():
+                event.ignore()  # Let the window exit focus even with selected text.
+                return
             if self._selection:
                 self.clear_selection()
                 return
@@ -611,6 +625,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
         for page in self._pages:
             page.translate(self._total_w / 2, 0)
 
+        self._update_scrollbars()
+
+    def _update_scrollbars(self):
         vp = self.viewport()
         vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
         vb.setRange(0, max(0, int(self._total_h - vp.height())))
@@ -655,7 +672,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
     def _position_hud(self):
         vp = self.viewport()
-        controls = theme["controls"]
+        controls = "Hidden" if self.focus_mode else theme["controls"]
         self.hud.setVisible(controls != "Hidden")
         if controls == "Hidden":
             return
@@ -764,7 +781,10 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.fit_mode:
+        # Height changes (e.g. hiding the header) leave every page rect intact.
+        if self._pages and (not self.fit_mode or event.size().width() == event.oldSize().width()):
+            self._update_scrollbars()
+        elif self.fit_mode:
             # Keep the reading position when a sidebar or the tool rail changes width.
             page = self._current_page_idx
             if 0 <= page < len(self._pages):

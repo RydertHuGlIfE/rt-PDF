@@ -3,13 +3,13 @@ import sys
 import os
 
 from appearance import style, theme
-from PySide6.QtCore import Qt, Signal, QEvent, QSettings, QPoint, QSize
+from PySide6.QtCore import Qt, Signal, QEvent, QSettings, QPoint, QSize, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QFileDialog, QMessageBox,
     QSplitter, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QSpinBox, QTabBar,
-    QToolButton, QListWidget, QListWidgetItem, QStyle
+    QToolButton, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate
 )
 
 from ui_icons import brand_icon, icon, set_glyph
@@ -245,6 +245,28 @@ class ViewerPage(QWidget):
             button.setText(button.full_label if show_label else "")
             button.updateGeometry()
 
+    def set_focus_mode(self, enabled):
+        viewer = self.viewer
+        if enabled:
+            self._tool_before_focus = viewer.current_tool
+            self.tool_popover.hide()
+            self._anchor = None
+            if self.find_bar.isVisible():
+                self.find_bar.dismiss()
+            self._on_tool_selected(ToolType.HAND)
+        else:
+            # Restoring the highlighter must not mark a selection made while reading.
+            viewer.clear_selection()
+            self._on_tool_selected(self._tool_before_focus)
+        viewer.set_focus_mode(enabled)
+        self.header.setVisible(not enabled)
+        self.sidebar.setVisible(not enabled and self.btn_sidebar.isChecked())
+        self.tool_rail.setVisible(not enabled and not self.btn_radial.isChecked())
+        self.radial.setVisible(not enabled and self.btn_radial.isChecked())
+        if not enabled:
+            self._place_sidebar()
+            self._position_tools()
+
     def present(self):
         if not self.viewer.doc.pageCount():
             return
@@ -264,6 +286,8 @@ class ViewerPage(QWidget):
             self.viewer_splitter.setSizes([width, max(1, self.viewer_splitter.width() - width)])
 
     def _place_sidebar(self):
+        if self.viewer.focus_mode:
+            return
         # A narrow pane can't hold both a legible PDF and a column of notes.
         # Float the same widget over the page without changing the document zoom.
         floating = self.sidebar.study_button.isChecked() and self.workspace.width() < 700
@@ -374,17 +398,33 @@ class ViewerPage(QWidget):
         self.tool_popover.sync_values(color, width, opacity)
 
 
+class VerticalTabDelegate(QStyledItemDelegate):
+    """Draw the symbol with the row, independent of the optional title and close button."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        rect = option.rect
+        x = (rect.width() - 20) // 2 if rect.width() < 60 else 10
+        icon(index.data(Qt.UserRole)).paint(
+            painter, rect.x() + x, rect.y() + (rect.height() - 20) // 2, 20, 20
+        )
+
+
 class PDFReader(QMainWindow):
     def __init__(self, *, start_home=True):
         super().__init__()
 
         self.closed_tabs = deque(maxlen=20)
         self.recent_views = []
+        self._focus_pages = ()
+        self._focus_hint = None
         self.setWindowTitle("rt-PDF")
         self.resize(1200, 780)
         self.setAcceptDrops(True)
 
         self.setStyleSheet(WINDOW)
+        self.statusBar().hide()
+        self.statusBar().messageChanged.connect(self._update_status)
 
         central = QWidget(self)
         self.setCentralWidget(central)
@@ -398,7 +438,8 @@ class PDFReader(QMainWindow):
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        strip = QHBoxLayout()
+        self.tab_strip = QWidget()
+        strip = QHBoxLayout(self.tab_strip)
         strip.setContentsMargins(10, 6, 12, 6)
         strip.setSpacing(5)
         self.tabbar = QTabBar()
@@ -432,6 +473,11 @@ class PDFReader(QMainWindow):
         add.clicked.connect(self.new_tab)
         strip.addWidget(add)
         strip.addStretch()
+        self.btn_focus = ShapeButton(symbol="focus", height=38, padding=9)
+        self.btn_focus.setAccessibleName("Focus mode")
+        self.btn_focus.setToolTip("Focus mode (F11)")
+        self.btn_focus.clicked.connect(self.toggle_focus_mode)
+        strip.addWidget(self.btn_focus)
         self.btn_split = ShapeButton("Split view", symbol="compare", height=38)
         self.btn_split.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_split.setToolTip("Compare with the last viewed PDF or open a second file")
@@ -448,11 +494,12 @@ class PDFReader(QMainWindow):
         self.btn_settings.clicked.connect(self.toggle_settings)
         self._bind_action("Settings", "Ctrl+,", self.btn_settings.click)
         strip.addWidget(self.btn_settings)
-        root.addLayout(strip)
+        root.addWidget(self.tab_strip)
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         self.vertical_tabs = QListWidget()
+        self.vertical_tabs.setItemDelegate(VerticalTabDelegate(self.vertical_tabs))
         self.vertical_tabs.setAccessibleName("Vertical tabs")
         self._expand_vertical_tabs(False)
         self.vertical_tabs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -482,6 +529,7 @@ class PDFReader(QMainWindow):
         if start_home:
             self.new_tab()
 
+        self._bind_action("Focus mode", "F11", self.toggle_focus_mode).setAutoRepeat(False)
         self._bind_action("New tab", "Ctrl+T", self.new_tab)
         self._bind_action("Reopen closed tab", "Ctrl+Shift+T", self.reopen_tab)
         self._bind_action("Close tab", "Ctrl+W", lambda: self.close_tab(self.tabbar.currentIndex()))
@@ -496,8 +544,8 @@ class PDFReader(QMainWindow):
             ("Find", "Ctrl+F", lambda page: page.find_bar.open()),
             ("Present", "F5", lambda page: page.present()),
             ("Organize pages", "Ctrl+Shift+O", self.organize),
-            ("Pages", "F4", lambda page: page.btn_sidebar.click()),
-            ("Study", "F6", lambda page: page.toggle_study()),
+            ("Pages", "F4", self._toggle_sidebar),
+            ("Study", "F6", lambda page: self._toggle_sidebar(page, study=True)),
             ("Bookmark page", "Ctrl+D", lambda page: page.sidebar.toggle_bookmark()),
             ("Save", "Ctrl+S", lambda page: self.save_document(page)),
             ("Save as", "Ctrl+Shift+S", lambda page: self.save_document(page, save_as=True)),
@@ -528,10 +576,12 @@ class PDFReader(QMainWindow):
         if changed & {"accent", "custom", "surfaces"}:
             QApplication.setWindowIcon(brand_icon())
         if changed & {"icons", "accent", "surfaces", "custom"}:
+            self.vertical_tabs.viewport().update()
             for i in range(self.tabbar.count()):
                 self.tabbar.setTabIcon(i, icon(self._tab_symbol(self.pages.widget(i))))
 
     def toggle_settings(self):
+        self._leave_focus_mode()
         if self.settings_panel is None:
             from preferences import SettingsPanel
             self.settings_panel = SettingsPanel(self)
@@ -547,6 +597,74 @@ class PDFReader(QMainWindow):
         panel = getattr(self, "settings_panel", None)
         if panel is not None and panel.isVisible():
             panel.reposition()
+        if self._focus_hint is not None and self._focus_hint.isVisible():
+            self._position_focus_hint()
+
+    def _position_focus_hint(self):
+        hint = self._focus_hint
+        hint.move((self.width() - hint.width()) // 2, self.height() - hint.height() - 24)
+
+    def _update_status(self, message):
+        self.statusBar().setVisible(bool(message) and not self._focus_pages)
+
+    def toggle_focus_mode(self):
+        if self._focus_pages:
+            self._leave_focus_mode()
+            return
+        page = self.pages.currentWidget()
+        if not isinstance(page, ViewerPage):
+            return
+        if self.settings_panel and self.settings_panel.isVisible():
+            self.settings_panel.dismiss()
+        self._window_before_focus = self.windowState()
+        self._focus_pages = self.pages.pair or (page,)
+        self.tab_strip.hide()
+        self.vertical_tabs.hide()
+        self.tab_divider.hide()
+        self.statusBar().hide()
+        for pane in self._focus_pages:
+            pane.set_focus_mode(True)
+        self.showFullScreen()
+        page.viewer.setFocus()
+        if self._focus_hint is None:
+            self._focus_hint = ShapeButton("Exit focus   Esc", symbol="focus", height=38,
+                                           parent=self.centralWidget())
+            self._focus_hint.setFocusPolicy(Qt.NoFocus)
+            self._focus_hint.clicked.connect(self._leave_focus_mode)
+            self._hint_timer = QTimer(self, singleShot=True)
+            self._hint_timer.timeout.connect(self._focus_hint.hide)
+        self._focus_hint.adjustSize()
+        self._position_focus_hint()
+        self._focus_hint.show()
+        self._focus_hint.raise_()
+        self._hint_timer.start(1800)
+
+    def _leave_focus_mode(self):
+        if not self._focus_pages:
+            return
+        pages, self._focus_pages = self._focus_pages, ()
+        self._hint_timer.stop()
+        self._focus_hint.hide()
+        self.setWindowState(self._window_before_focus)
+        self.tab_strip.show()
+        vertical = self.vertical_action.isChecked()
+        self.vertical_tabs.setVisible(vertical)
+        self.tab_divider.setVisible(vertical)
+        self._update_status(self.statusBar().currentMessage())
+        for pane in pages:
+            pane.set_focus_mode(False)
+        self.pages.currentWidget().viewer.setFocus()
+
+    def _toggle_sidebar(self, page, study=False):
+        if self._focus_pages:
+            self._leave_focus_mode()
+            button = page.sidebar.study_button if study else page.sidebar.pages_button
+            button.setChecked(True)
+            page.btn_sidebar.setChecked(True)
+        elif study:
+            page.toggle_study()
+        else:
+            page.btn_sidebar.click()
 
     def _bind_action(self, name, sequence, slot):
         action = QAction(name, self)
@@ -598,6 +716,7 @@ class PDFReader(QMainWindow):
         row = self.vertical_tabs.itemWidget(item)
         title = self.tabbar.tabText(index)
         label = row.title_label
+        item.setData(Qt.AccessibleTextRole, title)
         label.setText(label.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, 148))
         row.setToolTip(self.tabbar.tabToolTip(index))
 
@@ -611,27 +730,23 @@ class PDFReader(QMainWindow):
         if idx is None:
             idx = self.tabbar.count()
         self.pages.insertWidget(idx, widget)
-        tab_icon = icon(self._tab_symbol(widget))
-        self.tabbar.insertTab(idx, tab_icon, title)
+        symbol = self._tab_symbol(widget)
+        self.tabbar.insertTab(idx, icon(symbol), title)
         self.tabbar.setTabToolTip(idx, title)
         preferred = self.tabbar.style().styleHint(QStyle.StyleHint.SH_TabBar_CloseButtonPosition)
         if preferred == QTabBar.ButtonPosition.LeftSide.value:
             self.tabbar.setTabButton(idx, QTabBar.ButtonPosition.LeftSide, None)
         self.tabbar.setTabButton(idx, QTabBar.ButtonPosition.RightSide, self._close_button(widget))
         item = QListWidgetItem()
+        item.setData(Qt.UserRole, symbol)
         item.setSizeHint(QSize(0, 48))
         self.vertical_tabs.insertItem(idx, item)
         row = QWidget()
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(10, 0, 10, 0)
-        mark = QLabel()
-        mark.setAlignment(Qt.AlignCenter)
-        set_glyph(mark, self._tab_symbol(widget), size=20)
+        layout.setContentsMargins(36, 0, 10, 0)
         row.title_label = QLabel()
         style(row.title_label, "color: #f0e7fc;")
-        for label in (mark, row.title_label):
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        layout.addWidget(mark)
+        row.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(row.title_label, 1)
         row.close_button = self._close_button(widget)
         layout.addWidget(row.close_button)
@@ -726,6 +841,8 @@ class PDFReader(QMainWindow):
     def switch_tab(self, index):
         if index < 0 or index >= self.pages.count():
             return
+        if self._focus_pages and self.pages.widget(index) not in self._focus_pages:
+            self._leave_focus_mode()
         if self.settings_panel and self.settings_panel.isVisible():
             self.settings_panel.dismiss()
         self.pages.setCurrentIndex(index)
@@ -733,6 +850,7 @@ class PDFReader(QMainWindow):
             self.vertical_tabs.setCurrentRow(index)
         widget = self.pages.currentWidget()
         self.setWindowTitle(f"{self.tabbar.tabText(index)} · rt-PDF")
+        self.btn_focus.setVisible(isinstance(widget, ViewerPage))
         self.btn_split.setVisible(isinstance(widget, ViewerPage))
         if isinstance(widget, ViewerPage):
             if widget in self.recent_views:
@@ -786,6 +904,8 @@ class PDFReader(QMainWindow):
                     return
             if hasattr(widget, "draft") and not widget.draft.discard():
                 return
+            if widget in self._focus_pages:
+                self._leave_focus_mode()
             self.recent_views.remove(widget)
         if remember:
             if isinstance(widget, ViewerPage):
@@ -887,6 +1007,12 @@ class PDFReader(QMainWindow):
             QMessageBox.warning(self, "Save PDF", "Could not save this document.")
 
     def keyPressEvent(self, event):
+        if self._focus_pages:
+            if event.key() == Qt.Key_Escape:
+                self._leave_focus_mode()
+                event.accept()
+                return
+            return super().keyPressEvent(event)
         if self.settings_panel and self.settings_panel.isVisible():
             return super().keyPressEvent(event)
         page = self.pages.currentWidget()
