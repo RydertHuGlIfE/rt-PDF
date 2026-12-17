@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="#install-on-linux"><img alt="Linux beta" src="https://img.shields.io/badge/Linux-beta-cfb4ff?logo=linux&amp;logoColor=white&amp;labelColor=302a3c"></a>
-  <a href="https://github.com/RydertHuGlIfE/rt-PDF/releases"><img alt="Total GitHub release downloads" src="https://img.shields.io/github/downloads/RydertHuGlIfE/rt-PDF/total?label=downloads&amp;labelColor=302a3c&amp;color=cfb4ff"></a>
+  <a href="https://github.com/RydertHuGlIfE/rt-PDF/releases"><img alt="Total GitHub release downloads" src="https://img.shields.io/github/downloads/RydertHuGlIfE/rt-PDF/total.svg?labelColor=302a3c&amp;color=cfb4ff"></a>
   <a href="LICENSE"><img alt="GNU General Public License v3.0" src="https://img.shields.io/badge/license-GPLv3-cfb4ff?labelColor=302a3c"></a>
 </p>
 
