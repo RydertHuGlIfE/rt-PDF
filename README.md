@@ -1,84 +1,38 @@
-# rt-PDF
+<h1 align="center">rt-PDF</h1>
 
-**An offline PDF reader and editor for Linux.** Read a textbook beside your lab sheet, write a note on a highlighted passage, or turn a slide deck into a handout with room to write.
+<p align="center">
+  <strong>An offline PDF reader and editor for Linux</strong><br>
+  Compare papers side by side, turn highlights into revision notes and print slides with room to write.
+</p>
 
-[Install on Linux](#install-on-linux) · [Study notes](#study-notes) · [Split view](#read-side-by-side) · [Text editing](#edit-pdf-text) · [PDF tools](#pdf-tools) · [Shortcuts](#keyboard-shortcuts)
+<p align="center">
+  <a href="#install-on-linux"><img alt="Linux beta" src="https://img.shields.io/badge/Linux-beta-cfb4ff?logo=linux&amp;logoColor=white&amp;labelColor=302a3c"></a>
+  <a href="https://github.com/RydertHuGlIfE/rt-PDF/releases"><img alt="Total GitHub release downloads" src="https://img.shields.io/github/downloads/RydertHuGlIfE/rt-PDF/total?label=downloads&amp;labelColor=302a3c&amp;color=cfb4ff"></a>
+  <a href="LICENSE"><img alt="GNU General Public License v3.0" src="https://img.shields.io/badge/license-GPLv3-cfb4ff?labelColor=302a3c"></a>
+</p>
 
-![Lecture notes open in rt-PDF with highlighted definitions, matching comments in Study and the floating annotation wheel](docs/screenshots/reader.png)
+<p align="center">
+  <a href="#install-on-linux"><strong>Install on Linux</strong></a> ·
+  <a href="#study-notes">Study notes</a> ·
+  <a href="#read-side-by-side">Split view</a> ·
+  <a href="#edit-pdf-text">Editing</a> ·
+  <a href="#pdf-tools">PDF tools</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a>
+</p>
 
-## Install on Linux
-
-rt-PDF is in beta. You’ll need a Linux desktop, Bash, Python 3.10 or newer, `venv`, `pip` and `fontconfig`. Qt also needs the desktop libraries for X11 or Wayland and OpenGL. To install from Git, run these commands.
-
-```bash
-git clone https://github.com/RydertHuGlIfE/rt-PDF.git
-cd rt-PDF
-./install.sh
-```
-
-The installer downloads the [Python dependencies](requirements.txt) into a private environment and adds **rt-PDF** to your applications menu. It runs as your user without `sudo`.
-
-Open a **new terminal** and type `rt-pdf` in lowercase. You can also pass a PDF path.
-
-```bash
-rt-pdf
-rt-pdf "lecture notes.pdf"
-```
-
-Each install or update sets up `~/.local/bin` in your user’s shell and login settings. The startup entries add it only when missing from `PATH`. Use `./install.sh --no-path` to leave those settings unchanged. The full command `~/.local/bin/rt-pdf` works immediately in the current terminal.
-
-<details>
-<summary>Already installed and seeing “command not found”?</summary>
-
-From the checkout or extracted release folder, run `./install.sh --setup-path` and open a new terminal. This only sets up the existing launcher.
-
-Bash, Zsh and Fish load the path from their startup files. Other shells can inherit it from a POSIX login profile or the systemd user environment after signing out and back in. If your shell resets its own `PATH`, include `$HOME/.local/bin` in that configuration.
-
-</details>
-
-<details>
-<summary>Install from a release archive or update an existing installation</summary>
-
-Download the versioned `.tar.gz` archive and its matching `.sha256` file from [GitHub Releases](https://github.com/RydertHuGlIfE/rt-PDF/releases) into the same folder. Substitute the version you downloaded for `v1.0.0`.
-
-```bash
-sha256sum -c rt-PDF-v1.0.0.tar.gz.sha256
-tar -xzf rt-PDF-v1.0.0.tar.gz
-cd rt-PDF-v1.0.0
-./install.sh
-```
-
-Run the installer from a newer checkout or release to update. The default installation directory is `~/.local/share/rt-pdf`, or `$XDG_DATA_HOME/rt-pdf` if set.
-
-Use `PYTHON=/path/to/python3 ./install.sh` to choose the interpreter. For an offline install with dependencies already available, use `./install.sh --use-python /path/to/python` and keep that environment available.
-
-</details>
-
-<details>
-<summary>Try it from a checkout without installing a desktop launcher</summary>
-
-From the repository root, run the following commands.
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python main.py
-```
-
-Pass a PDF path after `main.py` to open it directly. With dependencies installed, run the test suite with `QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests`.
-
-</details>
+![A physics handout in rt-PDF with two highlighted definitions, their comments in Study and the floating tool wheel](docs/screenshots/reader.png)
 
 ## Study notes
 
-Press `Ctrl+O` or drop a PDF onto the window. To follow the example above, start with a definition you want to remember.
+Found a definition you'll need for the exam? Highlight it once, add a reminder and export both with the original page number.
 
-1. **Mark a passage.** Drag across the text and press `H`. Double-click to select a word or triple-click for a paragraph. With the highlighter active, dragging snaps to whole words across lines.
-2. **Add a comment.** Press `F6` to open **Study**, select the highlight and choose **Add note to highlight**. Write your note and press `Ctrl+Enter`. Use **Page note** for a thought about the whole page.
-3. **Find it again.** Search by passage, comment or page number. Filter highlights by color, then click a result to jump back to the passage.
-4. **Export your notes.** Save the annotated PDF. Open a new tab with `Ctrl+T`, choose **PDF tools → Export & study**, and select the saved file. Set **Format** to **Revision notes**. Copy the notes or save them as Markdown.
+1. **Highlight a passage.** Drag to select text and press `H`. Double-click for a word or triple-click for a paragraph. The highlighter snaps to words across lines.
+2. **Add a comment.** Press `F6`, select the highlight in **Study** and choose **Add note to highlight**. Press `Ctrl+Enter` to keep it. Use **Page note** for a thought about the whole page.
+3. **Find it again.** Search by passage, comment or page number. Filter by color and click a result to jump straight to the passage.
+4. **Export your notes.** Save the PDF, then open **PDF tools → Export & study** in a new tab. Choose the saved PDF and set **Format** to **Revision notes**. Copy the text or save it as Markdown.
 
-The export keeps the original page numbers. Here’s an excerpt from the example above.
+<details>
+<summary>See the Markdown export from the handout above</summary>
 
 ```markdown
 ## Page 1
@@ -92,136 +46,203 @@ The export keeps the original page numbers. Here’s an excerpt from the example
 **Note** Compare the two lab traces.
 ```
 
-**What travels with the PDF?** Saving writes highlights, comments and sticky notes into the file. Anyone you share it with can read them. Bookmarks added with `Ctrl+D` stay on your computer, keyed to the file path. Study also shows the PDF’s outline and can read existing highlights and comments.
+</details>
+
+**Sharing a PDF?** Saved highlights, comments and sticky notes travel with the file. Bookmarks you add with `Ctrl+D` stay on your computer.
 
 ## Read side by side
 
-Open two PDFs and click **Split view**. If only one is open, rt-PDF asks for a second file. Drag the divider to resize the panes. Click inside a pane to direct search, zoom, edits and keyboard shortcuts to that document.
+Open a textbook, click **Split view** and choose your lab guide. Drag the divider to give either document more room. Click inside a pane to search, zoom, edit or print that PDF.
 
-![Split view with highlighted lecture notes on the left and a search for frequency in a lab guide on the right](docs/screenshots/split-view.png)
+![Searching for frequency in a lab guide while keeping the highlighted definition visible in the left pane](docs/screenshots/split-view.png)
 
-| Reading task | Control |
+| When you want to… | Use |
 | --- | --- |
-| Compare consecutive pages in one PDF | **Two pages** displays a spread and moves one pair at a time. |
-| Read continuously without the toolbars | **Focus mode** (`F11`), also available in split view. Press `Esc` or `F11` to return at your current position. |
-| Present slides | **Present** (`F5`) for one page at a time. Use the arrow keys, Space or the scroll wheel. |
-| Read at night | **Dark pages** to invert the displayed pages and images. Saved colors stay unchanged. |
-| Keep many tabs open | Use the top-left layout button for vertical tabs. **Expand** reveals names and close buttons. |
-
-Toggle **Smooth** for mouse wheel and touchpad scrolling. Pinch or hold `Ctrl` while scrolling to zoom. Drag on blank space to pan, or use the middle mouse button anywhere on the page.
+| See facing pages in a single PDF | **Two pages** to move one spread at a time |
+| Hide the toolbars | **Focus mode** (`F11`), including in split view |
+| Present a slide deck | **Present** (`F5`), then the arrow keys, Space or the scroll wheel |
+| Read at night | **Dark pages** to invert screen colors while keeping saved and printed colors intact |
+| Keep several papers open | **Vertical tabs** and **Expand** to see filenames |
 
 <details>
-<summary>Opening files and reading large documents</summary>
+<summary>Finding files and navigating large documents</summary>
 
-Search **Recent files** by name or look for the cover thumbnail. Removing a recent entry leaves the file on disk. In **Open PDF**, preview the first page before opening, use `Ctrl+L` to paste a path or `Ctrl+H` to show hidden files.
+Press `Ctrl+O` or drop a PDF onto the window. **Open PDF** previews the first page. Use `Ctrl+L` to paste a path or `Ctrl+H` to show hidden files. Removing a file from **Recent files** leaves it on disk.
 
-For large documents, rt-PDF loads text on demand and renders thumbnails near the current view. Each viewer uses a 64 MiB page-image budget. Visible pages take priority and can exceed that budget at high zoom. Closing a tab releases its cached page images.
+Pinch or hold `Ctrl` while scrolling to zoom. Drag on blank space to pan or use the middle mouse button anywhere on the page. Toggle **Smooth** for wheel and touchpad scrolling.
+
+rt-PDF loads text on demand and renders nearby thumbnails. Each viewer budgets 64 MiB for cached page images. Visible pages can exceed that budget at high zoom. Closing a tab releases its page cache.
 
 </details>
 
 ## Edit PDF text
 
-Press `T` and click a line of text. Change the wording in place, adjust the size in half-point steps, or choose a color, bold weight or italic style. Formatting applies to the whole text span. Press `Enter` or click **Done** to apply the change, then save the PDF.
+Press `T` and click a line to edit it in place. Adjust the size in half-point steps, change the color or use `Ctrl+B` for bold. Formatting applies to the whole text span. Press `Enter` to apply or `Esc` to cancel.
 
-![Inline editing of the lecture title with half-point size controls, bold weight, italic, color, delete and Done](docs/screenshots/editing.png)
+![Editing a lecture title in place with controls for size, bold weight, italic and color](docs/screenshots/editing.png)
 
-Use **Add Text** to place new text on a page. The editor samples the background and uses locally available fonts when it needs a substitute. Check the result before saving, especially if the original font is missing.
+Use **Add Text** to write anywhere on a page. If a font is missing, rt-PDF uses a local substitute. Check the result before saving.
 
-**Scanned PDFs** support drawing, freehand highlighting and new text. Editing, searching or selecting existing words requires a text layer. rt-PDF does not perform OCR.
+**Scanned pages** support drawing, freehand highlights and new text. Selecting, searching or editing existing words requires a text layer. rt-PDF does not perform OCR.
 
 ### Draw and annotate
 
-Use the right-hand toolbar or click **Radial** to switch to a movable wheel. Drag the wheel by its center or rim. Press `A` to change thickness, opacity and color. Hold `Shift` while dragging the highlighter to mark a diagram freehand.
+Use the toolbar on the right or choose **Radial** for a movable wheel. Drag its center or rim to reposition it. Hold `Shift` while highlighting to mark a diagram freehand.
 
-| Adjust the active tool | Customize the wheel |
+| Adjust a tool | Customize the wheel |
 | --- | --- |
-| ![Highlighter thickness, opacity and color controls beside the radial toolbar](docs/screenshots/radial.png) | ![Wheel editor with five tools enabled and a live preview of their clockwise order](docs/screenshots/wheel.png) |
-| Click the active tool again to open its controls. | Right-click the center, drag tools into order and keep at least three checked. Click **Apply** to remember the layout. |
+| ![Highlighter controls for thickness, opacity and color](docs/screenshots/radial.png) | ![Wheel editor showing five tools and a live preview of their order](docs/screenshots/wheel.png) |
+| Press `A` or click the active tool again to adjust thickness, opacity and color. | Right-click the center, drag tools into order and click **Apply**. Keep at least three tools enabled. |
 
 ### Save and recover changes
 
-Use **Save As** (`Ctrl+Shift+S`) to keep a separate annotated copy. Text edits and annotations share one undo history.
-
-If rt-PDF closes with unsaved changes, it can reopen the draft in an editable tab on the next launch. Review it before saving. Recovery leaves the original PDF untouched.
+Text edits and annotations share one undo history. Use **Save As** (`Ctrl+Shift+S`) to keep a separate annotated copy. After an unexpected exit, rt-PDF can reopen your draft in an editable tab. The original stays untouched until you save.
 
 <details>
-<summary>Where drafts live and when they are removed</summary>
+<summary>Where recovery drafts live and when they are removed</summary>
 
-Drafts contain **unencrypted edit data**, including text, under `~/.config/rt-PDF/recovery` or `$XDG_CONFIG_HOME/rt-PDF/recovery`. While you type, the app checks for changes every 300 ms. A sudden exit can lose the latest keystrokes.
+Drafts contain **unencrypted edit data**, including text, under `~/.config/rt-PDF/recovery` or `$XDG_CONFIG_HOME/rt-PDF/recovery`. The app checks for changes every 300 ms while you type. A sudden exit can lose the latest keystrokes.
 
-Saving, undoing all changes or explicitly discarding the edits clears the draft. If the source file is missing or its size or modification time changed, rt-PDF keeps the draft and skips automatic restoration.
+Saving, undoing all changes or explicitly discarding edits clears the draft. If the original file is missing or its size or modification time has changed, rt-PDF keeps the draft and skips automatic restoration.
 
 </details>
 
 ### Print a PDF
 
-Press `Ctrl+P` or click the printer icon beside **Focus mode**. In split view, click the pane you want to print first. Choose a printer or **Print to File (PDF)**. Expand **Options** to print the current page, a range or the whole document and set the number of copies.
+Press `Ctrl+P` or click the printer beside **Focus mode**. Choose a printer or **Print to File (PDF)**. Expand **Options** to set copies and print the current page, a range or the whole document.
 
-Printing includes unsaved text edits, highlights and drawings in the document's original colors. **Dark pages** and search results stay on screen. Print to File produces a flattened copy. Use **Save As** to keep selectable text and editable annotations.
+Unsaved text edits, highlights and drawings appear in the printout. Search results stay on screen. **Print to File** creates a flattened copy. Choose **Save As** to keep selectable text and editable annotations.
 
 ## PDF tools
 
-Open **PDF tools** on Home to work with local files. Press `Esc` to return to the tools list. Reopening a tool brings back its current tab, including any job still running.
+Open **PDF tools** on Home. Press `Esc` to return to the list. Reopening a tool brings back its tab and any job still running.
 
-![Home showing all eight PDF tools, including merge, split, compress, export, conversion and password controls](docs/screenshots/tools.png)
-
-### Organize pages
-
-Press `Ctrl+Shift+O` in an open document. Drag thumbnails to reorder pages, or type `2-4, 7` and click **Select** to choose the four pages shown below. **Keep only** extracts that selection. **Save a copy** includes pending edits and annotations.
-
-![Page organizer with original pages 2, 3, 4 and 7 selected for extraction from a ten-page document](docs/screenshots/organize.png)
-
-### Print lecture sheets
-
-Choose **Export & study → Lecture sheets**. Place two or three slides on each A4 sheet with ruled space beside them. The preview below turns nine slides into three sheets and preserves the slide numbers.
-
-![Lecture sheets preview with three slides and lined writing space on each A4 page](docs/screenshots/lecture-sheets.png)
-
-For a compact printout, **A4 handout** fits two or four pages per sheet. The same export tool can save PNG or JPEG images, copy selectable text and collect [revision notes](#study-notes).
-
-### Other file tools
-
-| Tool | What it does |
+| Organize pages | Print lecture sheets |
 | --- | --- |
-| **Merge PDFs** | Drag files into the order you want and save one combined PDF. |
-| **Split & extract** | Split by parts, page ranges, chapters from the outline or individual pages. Choose **One PDF** to combine ranges in the order entered. |
-| **Compress PDF** | Choose Balanced, Strong, Lossless or a target size. The tool skips unnecessary copies if the file already fits or cannot shrink further. |
-| **Images to PDF** | Arrange PNG, JPEG, BMP and WebP images into one document. |
-| **Page numbers & watermark** | Preview numbering, a text watermark or both on a chosen page range. |
-| **PDF password** | Protect a copy with a password or unlock one using its existing password. |
+| ![Page organizer with pages 2, 3, 4 and 7 selected for extraction](docs/screenshots/organize.png) | ![Three slides on an A4 page with ruled space for handwritten notes](docs/screenshots/lecture-sheets.png) |
+| Press `Ctrl+Shift+O` in a PDF. Drag thumbnails to reorder pages or select `2-4, 7` and choose **Keep only** to extract them. | Choose **Export & study → Lecture sheets** for two or three slides per A4 page with writing space. **A4 handout** fits two or four pages per sheet. |
 
-**Save edits before running a file tool.** Apart from the organizer, the tools read the file on disk. Check the proposed filename and destination before saving. Batches default to a ZIP archive, with **Separate files** available if you prefer individual outputs.
+**Save your edits before using a file tool.** The organizer includes pending edits when you choose **Save a copy**. The other tools read the file on disk.
+
+<details>
+<summary>Browse all file tools</summary>
+
+![The PDF tools tab on Home with options for merging, splitting, exporting and protecting documents](docs/screenshots/tools.png)
+
+| Tool | What you can do |
+| --- | --- |
+| **Merge PDFs** | Drag files into order and save one combined document. |
+| **Split & extract** | Split by chapter, range or individual page. Choose **One PDF** to combine ranges in the order entered. |
+| **Compress PDF** | Set an upload limit or choose Balanced, Strong or Lossless compression. |
+| **Export & study** | Save page images, copy text, collect [revision notes](#study-notes) or make handouts. |
+| **Images to PDF** | Arrange PNG, JPEG, BMP and WebP images into one PDF. |
+| **Page numbers & watermark** | Preview numbering, a text watermark or both on selected pages. |
+| **PDF password** | Protect a copy or unlock a PDF with its existing password. |
+
+Check the proposed filename and destination before saving. Batches default to a ZIP archive. Choose **Separate files** for individual outputs.
+
+</details>
 
 ## Customize the workspace
 
-Open **Settings** with `Ctrl+,` or the gear at the top right. Pick an accent color, adjust window and floating-control transparency, change icon styles or turn off animations. **Layout** lets you move or hide the zoom controls and choose what opens in a new tab.
+Open **Settings** with `Ctrl+,` or the gear at the top right. Choose an accent color and icon style, adjust transparency or turn off animations. In **Layout**, move or hide the zoom controls and choose what opens in a new tab.
 
-![Settings on the Home screen showing a teal accent, surface colors, page background and transparency sliders](docs/screenshots/settings.png)
+![Settings on Home with a teal accent, surface colors, page background and transparency controls](docs/screenshots/settings.png)
 
 ## Keyboard shortcuts
 
+| Reading | Shortcut | Editing | Shortcut |
+| --- | --- | --- | --- |
+| Open a PDF | `Ctrl+O` | Edit text | `T` |
+| Find text | `Ctrl+F` | Toggle bold while editing | `Ctrl+B` |
+| Next or previous match | `Enter` / `Shift+Enter` | Change size by 0.5 pt | `Shift` + `+` / `Shift` + `-` |
+| Pages or Study | `F4` / `F6` | Copy or highlight a selection | `Ctrl+C` / `H` |
+| Focus or present | `F11` / `F5` | Pen or highlighter | `P` / `H` |
+| Bookmark a page | `Ctrl+D` | Eraser or rectangle | `E` / `R` |
+| Zoom in or out | `Ctrl` + `+` / `Ctrl` + `-` | Tool controls | `A` |
+| Fit width | `Ctrl+0` | Apply a note | `Ctrl+Enter` |
+| Print the active PDF | `Ctrl+P` | Undo or redo | `Ctrl+Z` / `Ctrl+Y` |
+
+<details>
+<summary>Tabs, saving and workspace shortcuts</summary>
+
 | Action | Shortcut |
 | --- | --- |
-| Open a PDF | `Ctrl+O` |
-| Print the active PDF | `Ctrl+P` |
 | New tab / close tab / reopen closed tab | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` |
 | Switch to one of the first nine tabs | `Alt+1` through `Alt+9` |
-| Find / next match / previous match | `Ctrl+F` / `Enter` / `Shift+Enter` |
-| Zoom in or out / fit to width | `Ctrl` + `+` or `Ctrl` + `-` / `Ctrl+0` |
-| Toggle the sidebar / Study | `F4` / `F6` |
-| Toggle Focus mode / presentation | `F11` / `F5` |
-| Bookmark the current page / apply a note | `Ctrl+D` / `Ctrl+Enter` |
-| Copy selected text / highlight it | `Ctrl+C` / `H` |
-| Edit text / toggle bold while editing | `T` / `Ctrl+B` |
-| Increase or decrease text size by 0.5 pt | `Shift` + `+` or `Shift` + `-` |
-| Pen / highlighter / eraser / rectangle | `P` / `H` / `E` / `R` |
-| Toggle active tool controls | `A` |
-| Undo / redo | `Ctrl+Z` / `Ctrl+Y` |
 | Save / Save As | `Ctrl+S` / `Ctrl+Shift+S` |
 | Organize pages / open settings | `Ctrl+Shift+O` / `Ctrl+,` |
 
-`Esc` dismisses the current search, editor or fullscreen mode. In the regular reader it returns to selection and panning. You can reopen up to 20 recently closed tabs in the same session. PDFs reopen from disk at the previous page and zoom. Discarded edits stay discarded.
+`Esc` dismisses the current search, editor or fullscreen mode. In the reader it returns to selection and panning. Reopen up to 20 recently closed tabs per session. PDFs reopen from disk at the previous page and zoom. Discarded edits stay discarded.
 
-## License
+</details>
 
-rt-PDF is distributed under the [GNU General Public License v3.0](LICENSE).
+## Install on Linux
+
+rt-PDF is in beta. You'll need a Linux desktop, Bash, Git, Python 3.10 or newer, `venv`, `pip` and `fontconfig`. Qt uses the desktop libraries for X11 or Wayland and OpenGL.
+
+```bash
+git clone https://github.com/RydertHuGlIfE/rt-PDF.git
+cd rt-PDF
+./install.sh
+```
+
+The installer creates a private Python environment for the [dependencies](requirements.txt) and adds **rt-PDF** to your applications menu. It runs as your user without `sudo`.
+
+Open a **new terminal** and launch the reader with either command.
+
+```bash
+rt-pdf
+rt-pdf "lecture notes.pdf"
+```
+
+<details>
+<summary>Install from a release archive</summary>
+
+Download the versioned `.tar.gz` archive and its matching `.sha256` file from [GitHub Releases](https://github.com/RydertHuGlIfE/rt-PDF/releases) into the same folder. Replace `v1.0.0` with the version you downloaded. Check the archive before extracting it.
+
+```bash
+version=v1.0.0
+archive="rt-PDF-${version}.tar.gz"
+sha256sum -c "$archive.sha256" &&
+  tar -xzf "$archive" &&
+  cd "rt-PDF-${version}" &&
+  ./install.sh
+```
+
+</details>
+
+<details>
+<summary>Update rt-PDF or choose a Python environment</summary>
+
+Run `./install.sh` from the updated checkout or a newer unpacked release. The default install directory is `~/.local/share/rt-pdf`, or `$XDG_DATA_HOME/rt-pdf` if set.
+
+Use `PYTHON=/path/to/python3 ./install.sh` to choose an interpreter. For an offline install with dependencies already available, use `./install.sh --use-python /path/to/python` and keep that environment available.
+
+</details>
+
+<details>
+<summary>Fix “rt-pdf: command not found” or opt out of PATH changes</summary>
+
+Run `~/.local/bin/rt-pdf` to start immediately. To repair the launcher path, run `./install.sh --setup-path` from the checkout or extracted release folder and open a new terminal.
+
+The installer adds `~/.local/bin` to your shell and login settings when needed. Bash, Zsh and Fish read their startup files. Other shells can inherit the path after you sign out and back in. If your shell resets `PATH`, include `$HOME/.local/bin` in that configuration.
+
+Use `./install.sh --no-path` to leave shell and login settings unchanged.
+
+</details>
+
+<details>
+<summary>Run from source without installing a launcher</summary>
+
+From the project directory, run these commands.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python main.py
+```
+
+Pass a PDF path after `main.py` to open it directly. Run the tests with `QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests`.
+
+</details>
