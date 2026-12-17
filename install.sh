@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "$0")" && pwd -P)
 # The release script uses the same allowlist. Never package a venv or personal PDFs.
 files=(
     annotation.py appearance.py preferences.py homepage.py main.py material.py newui.py organizer.py pdf_compression.py
-    pdf_ops.py pdf_picker.py presentation.py reading.py recovery.py sidebar.py
+    pdf_ops.py pdf_picker.py presentation.py printing.py reading.py recovery.py sidebar.py
     smooth_pdf.py split_dialog.py study.py text_editor.py tool_jobs.py toolkit.py
     ui_icons.py workspace.py LICENSE README.md requirements.txt
 )
@@ -115,7 +115,7 @@ if [[ $isolated == true ]]; then
     python="$base/venv/bin/python"
     "$python" -m pip install --disable-pip-version-check --prefer-binary -r "$root/requirements.txt"
 fi
-"$python" -c 'from PySide6 import QtWidgets, QtPdf, QtSvg; import pymupdf, PIL, pypdf' || {
+"$python" -c 'from PySide6 import QtWidgets, QtPdf, QtPrintSupport, QtSvg; import pymupdf, PIL, pypdf' || {
     echo "Missing PDF or Qt dependencies. See README.md for Linux requirements." >&2
     exit 1
 }

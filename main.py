@@ -473,6 +473,11 @@ class PDFReader(QMainWindow):
         add.clicked.connect(self.new_tab)
         strip.addWidget(add)
         strip.addStretch()
+        self.btn_print = ShapeButton(symbol="print", height=38, padding=9)
+        self.btn_print.setAccessibleName("Print")
+        self.btn_print.setToolTip("Print the active PDF (Ctrl+P)")
+        self.btn_print.clicked.connect(lambda: self.print_document(self.pages.currentWidget()))
+        strip.addWidget(self.btn_print)
         self.btn_focus = ShapeButton(symbol="focus", height=38, padding=9)
         self.btn_focus.setAccessibleName("Focus mode")
         self.btn_focus.setToolTip("Focus mode (F11)")
@@ -542,6 +547,7 @@ class PDFReader(QMainWindow):
             )
         for name, seq, slot in (
             ("Find", "Ctrl+F", lambda page: page.find_bar.open()),
+            ("Print", QKeySequence.StandardKey.Print, self.print_document),
             ("Present", "F5", lambda page: page.present()),
             ("Organize pages", "Ctrl+Shift+O", self.organize),
             ("Pages", "F4", self._toggle_sidebar),
@@ -850,6 +856,7 @@ class PDFReader(QMainWindow):
             self.vertical_tabs.setCurrentRow(index)
         widget = self.pages.currentWidget()
         self.setWindowTitle(f"{self.tabbar.tabText(index)} · rt-PDF")
+        self.btn_print.setVisible(isinstance(widget, ViewerPage))
         self.btn_focus.setVisible(isinstance(widget, ViewerPage))
         self.btn_split.setVisible(isinstance(widget, ViewerPage))
         if isinstance(widget, ViewerPage):
@@ -988,6 +995,16 @@ class PDFReader(QMainWindow):
         if dialog.exec():
             self.open_document(dialog.output)
         dialog.deleteLater()
+
+    def print_document(self, page):
+        try:
+            from printing import print_pdf
+            message = print_pdf(page.viewer, self)
+        except Exception as error:
+            QMessageBox.warning(self, "Print PDF", f"Could not print this PDF.\n\n{error}")
+            return
+        if message:
+            self.statusBar().showMessage(message, 3500)
 
     def save_document(self, page, save_as=False):
         path = page.viewer.current_pdf_path

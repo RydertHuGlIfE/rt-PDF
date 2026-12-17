@@ -28,6 +28,9 @@ class ReleaseTests(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.data),
                         XDG_CONFIG_HOME=str(self.home / ".config"), RT_PDF_PYTHON=sys.executable,
                         QT_QPA_PLATFORM="offscreen", PYTHONPATH="", PIP_NO_INDEX="1")
+        # A real per-user installation would shadow the disposable test launcher.
+        self.env["PATH"] = os.pathsep.join(p for p in os.get_exec_path()
+                                          if not Path(p).match(".local/bin"))
         self.env.pop("ZDOTDIR", None)
         files = self.command("bash", ROOT / "install.sh", "--list-files").stdout.splitlines()
         for name in files + ["install.sh", "logo.sh", "release.sh"]:
@@ -82,7 +85,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(os.access(launcher, os.X_OK))
         self.command("bash", "-n", launcher)
         app = self.data / "rt-pdf/app"
-        for module in ("study.py", "material.py", "appearance.py", "preferences.py"):
+        for module in ("study.py", "material.py", "appearance.py", "preferences.py", "printing.py"):
             self.assertTrue((app / module).is_file())
         readme = (app / "README.md").read_text(encoding="utf-8")
         screenshots = re.findall(r"!\[[^\]]*\]\((docs/screenshots/[^)]+)\)", readme)

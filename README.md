@@ -153,6 +153,12 @@ Saving, undoing all changes or explicitly discarding the edits clears the draft.
 
 </details>
 
+### Print a PDF
+
+Press `Ctrl+P` or click the printer icon beside **Focus mode**. In split view, click the pane you want to print first. Choose a printer or **Print to File (PDF)**. Expand **Options** to print the current page, a range or the whole document and set the number of copies.
+
+Printing includes unsaved text edits, highlights and drawings in the document's original colors. **Dark pages** and search results stay on screen. Print to File produces a flattened copy. Use **Save As** to keep selectable text and editable annotations.
+
 ## PDF tools
 
 Open **PDF tools** on Home to work with local files. Press `Esc` to return to the tools list. Reopening a tool brings back its current tab, including any job still running.
@@ -197,6 +203,7 @@ Open **Settings** with `Ctrl+,` or the gear at the top right. Pick an accent col
 | Action | Shortcut |
 | --- | --- |
 | Open a PDF | `Ctrl+O` |
+| Print the active PDF | `Ctrl+P` |
 | New tab / close tab / reopen closed tab | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` |
 | Switch to one of the first nine tabs | `Alt+1` through `Alt+9` |
 | Find / next match / previous match | `Ctrl+F` / `Enter` / `Shift+Enter` |

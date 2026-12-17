@@ -13,6 +13,7 @@ import pymupdf
 from PySide6.QtCore import Qt, QPoint, QPointF, QSettings, QMimeData, QUrl, QTimer
 from PySide6.QtGui import (QColor, QWheelEvent, QDropEvent, QDragEnterEvent,
                            QNativeGestureEvent, QPointingDevice)
+from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
@@ -1061,6 +1062,140 @@ os._exit(0)
         types = sorted(a.type[0] for a in doc[0].annots())
         self.assertEqual(types, sorted([pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_HIGHLIGHT, pymupdf.PDF_ANNOT_SQUARE]))
         self.assertEqual(len(self.v.ann_manager.pages_annotations[0]), 3)
+
+    def print_to_file(self, output, configure=None):
+        # Only replace the modal prompt. Exercise Qt's real print engine without
+        # ever sending a test job to the machine's default printer.
+        def accept(dialog):
+            printer = dialog.printer()
+            printer.setOutputFileName(str(output))
+            if configure:
+                configure(printer)
+            return 1
+
+        return patch("printing.QPrintDialog.exec", accept)
+
+    def test_print_shortcut_includes_unsaved_edits_and_ink(self):
+        original = self.path.read_bytes()
+        self.key(Qt.Key_P)
+        self.v.set_color(QColor("red"))
+        self.v.set_stroke_width(6)
+        self.drag(self.point(45, 150), self.point(140, 150))
+        self.key(Qt.Key_H)
+        self.v.set_color(QColor("yellow"))
+        self.drag(self.point(45, 95), self.point(140, 95))
+        self.v.set_dark_pages(True)
+        editor = self.edit()
+        editor.edit.setText("Changed")
+        editor.op.color = QColor("blue")
+        output = self.root / "printed.pdf"
+        with self.print_to_file(output, lambda p: p.setPrintRange(QPrinter.CurrentPage)), \
+                patch("main.QMessageBox.warning") as warning:
+            self.key(Qt.Key_P, Qt.ControlModifier)
+        warning.assert_not_called()
+        self.assertEqual(original, self.path.read_bytes())
+        self.assertEqual(self.v._undo_sources, ["ann", "ann", "text"])
+        self.assertTrue(self.v.dark_pages)
+        with pymupdf.open(output) as doc:
+            self.assertEqual(len(doc), 1)
+            image = pymupdf.Pixmap(doc, doc[0].get_images()[0][0])
+            self.assertGreater(image.width, 1500)
+            self.assertLess(image.width * image.height, 9_020_000)
+
+            def rgb(x, y):
+                return image.pixel(round(x * image.width / 500), round(y * image.height / 700))
+
+            self.assertTrue(all(c > 245 for c in rgb(200, 200)))
+            self.assertGreater(rgb(90, 150)[0], 220)
+            self.assertLess(rgb(90, 150)[1], 60)
+            text = [rgb(x, 54) for x in range(40, 110)]
+            highlight = [rgb(x, 94) for x in range(45, 135)]
+            self.assertTrue(any(b > 170 and r < 90 for r, g, b in text))
+            self.assertTrue(any(r > 225 and b < 210 for r, g, b in highlight))
+        self.v.undo()
+        self.assertFalse(self.v.text_manager.has_pending_edits())
+
+    def test_print_current_rotated_page_fits_landscape_sheet(self):
+        self.v.scroll_to_page(4, animate=False)
+        self.wait()
+        output = self.root / "rotated.pdf"
+        with self.print_to_file(output, lambda p: p.setPrintRange(QPrinter.CurrentPage)), \
+                patch("main.QMessageBox.warning") as warning:
+            self.w.btn_print.click()
+        warning.assert_not_called()
+        with pymupdf.open(output) as doc:
+            self.assertEqual(len(doc), 1)
+            page = doc[0]
+            self.assertGreater(page.rect.width, page.rect.height)
+            image = page.get_image_info()[0]
+            bounds = pymupdf.Rect(image["bbox"])
+            self.assertTrue(page.rect.contains(bounds))
+            self.assertAlmostEqual(bounds.width / bounds.height, 700 / 500, places=2)
+            self.assertAlmostEqual(bounds.x0, page.rect.width - bounds.x1, delta=1)
+            self.assertAlmostEqual(bounds.y0, page.rect.height - bounds.y1, delta=1)
+
+    def test_print_range_copies_and_active_pane(self):
+        other = self.w.open_document(str(self.other))
+        self.w.btn_split.click()
+        self.wait()
+        self.v.setFocus()
+        self.wait()
+        output = self.root / "range.pdf"
+        names = []
+
+        def configure(printer):
+            names.append(printer.docName())
+            printer.setResolution(96)
+            printer.setPrintRange(QPrinter.PageRange)
+            printer.setFromTo(2, 3)
+            printer.setPageOrder(QPrinter.LastPageFirst)
+            printer.setCopyCount(2)
+            printer.setCollateCopies(True)
+
+        with self.print_to_file(output, configure), patch("main.QMessageBox.warning") as warning:
+            self.w.btn_print.click()
+        warning.assert_not_called()
+        self.assertEqual(names, [self.path.name])
+        with pymupdf.open(output) as doc:
+            sizes = [page.get_images()[0][2:4] for page in doc]
+            self.assertEqual([w > h for w, h in sizes], [True, False, True, False])
+        other.viewer.setFocus()
+        self.wait()
+        with self.print_to_file(output, configure), patch("main.QMessageBox.warning") as warning:
+            self.w.btn_print.click()
+        warning.assert_not_called()
+        self.assertEqual(names[-1], self.other.name)
+
+    def test_print_cancel_failure_and_source_protection(self):
+        editor = self.edit()
+        editor.edit.setText("Still editing")
+        with patch("printing.QPrintDialog.exec", return_value=0):
+            self.w.btn_print.click()
+        self.assertTrue(editor.isVisible())
+        self.assertEqual(editor.edit.text(), "Still editing")
+        original = self.path.read_bytes()
+        with self.print_to_file(self.path), patch("main.QMessageBox.warning") as warning:
+            self.w.btn_print.click()
+        warning.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), original)
+        existing = self.root / "existing.pdf"
+        existing.write_bytes(b"original")
+        with self.print_to_file(existing), patch("main.QMessageBox.warning") as warning, \
+                patch("printing._draw_page", side_effect=RuntimeError("render failed")):
+            self.w.btn_print.click()
+        warning.assert_called_once()
+        self.assertEqual(existing.read_bytes(), b"original")
+        with self.print_to_file(existing), patch("main.QMessageBox.warning") as warning, \
+                patch("printing.QProgressDialog.wasCanceled", side_effect=[False, True]):
+            self.w.btn_print.click()
+        warning.assert_not_called()
+        self.assertEqual(existing.read_bytes(), b"original")
+        self.w.new_tab()
+        self.wait()
+        self.assertFalse(self.w.btn_print.isVisible())
+        with patch("printing.QPrintDialog.exec") as dialog:
+            self.key(Qt.Key_P, Qt.ControlModifier)
+        dialog.assert_not_called()
 
     def test_dirty_close_cancel_discard_and_history(self):
         self.edit().btn_delete.click()
