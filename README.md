@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="#install-on-linux"><strong>Install on Linux</strong></a> ·
-  <a href="#study-notes">Study notes</a> ·
-  <a href="#read-side-by-side">Split view</a> ·
-  <a href="#edit-pdf-text">Editing</a> ·
-  <a href="#pdf-tools">PDF tools</a> ·
-  <a href="#keyboard-shortcuts">Shortcuts</a>
+  <a href="#install-on-linux"><img src="docs/nav/install.svg" alt="Install on Linux"></a>
+  <a href="#study-notes"><img src="docs/nav/study.svg" alt="Study notes"></a>
+  <a href="#read-side-by-side"><img src="docs/nav/split.svg" alt="Split view"></a>
+  <a href="#edit-pdf-text"><img src="docs/nav/edit.svg" alt="Editing"></a>
+  <a href="#pdf-tools"><img src="docs/nav/tools.svg" alt="PDF tools"></a>
+  <a href="#keyboard-shortcuts"><img src="docs/nav/shortcuts.svg" alt="Shortcuts"></a>
 </p>
 
 ![A physics handout in rt-PDF with two highlighted definitions, their comments in Study and the floating tool wheel](docs/screenshots/reader.png)

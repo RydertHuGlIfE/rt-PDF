@@ -88,6 +88,8 @@ class ReleaseTests(unittest.TestCase):
         for module in ("study.py", "material.py", "appearance.py", "preferences.py", "printing.py"):
             self.assertTrue((app / module).is_file())
         readme = (app / "README.md").read_text(encoding="utf-8")
+        for path in re.findall(r'src="(docs/nav/[^"]+\.svg)"', readme):
+            self.assertTrue((app / path).is_file(), path)
         screenshots = re.findall(r"!\[[^\]]*\]\((docs/screenshots/[^)]+)\)", readme)
         self.assertTrue(screenshots)
         for path in screenshots:

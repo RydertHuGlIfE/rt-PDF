@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="122" height="44" viewBox="0 0 122 44">
+  <title>PDF tools</title>
+  <rect x=".5" y="2.5" width="121" height="39" rx="19.5" fill="#292333" stroke="#4b405a"/>
+  <path transform="translate(13 12) scale(.8333)" fill="none" stroke="#cfb4ff" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" d="M3 3h7v7H3zM14 6.5a3.5 3.5 0 1 1 7 0 3.5 3.5 0 1 1-7 0 M6.5 13l4 4-4 4-4-4zM14 14h7v7h-7z"/>
+  <text x="74" y="27" text-anchor="middle" fill="#f5efff"
+        font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="15" font-weight="600">PDF tools</text>
+</svg>

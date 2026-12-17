@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="140" height="44" viewBox="0 0 140 44">
+  <title>Study notes</title>
+  <rect x=".5" y="2.5" width="139" height="39" rx="19.5" fill="#292333" stroke="#4b405a"/>
+  <path transform="translate(13 12) scale(.8333)" fill="none" stroke="#cfb4ff" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" d="M4 3h16v12l-6 6H4z M14 21v-6h6 M8 8h8m-8 4h5"/>
+  <text x="83" y="27" text-anchor="middle" fill="#f5efff"
+        font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="15" font-weight="600">Study notes</text>
+</svg>

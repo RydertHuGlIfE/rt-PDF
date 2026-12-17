@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="102" height="44" viewBox="0 0 102 44">
+  <title>Editing</title>
+  <rect x=".5" y="2.5" width="101" height="39" rx="19.5" fill="#292333" stroke="#4b405a"/>
+  <path transform="translate(13 12) scale(.8333)" fill="none" stroke="#cfb4ff" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" d="M4 13l11-10q1-1 2 0l4 4q1 1 0 2L11 20l-8 1zM4 13l7 7M3 21l4-4M13 5l6 6"/>
+  <text x="64" y="27" text-anchor="middle" fill="#f5efff"
+        font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="15" font-weight="600">Editing</text>
+</svg>

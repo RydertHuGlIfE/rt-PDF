@@ -9,9 +9,10 @@ files=(
     smooth_pdf.py split_dialog.py study.py text_editor.py tool_jobs.py toolkit.py
     ui_icons.py workspace.py LICENSE README.md requirements.txt
 )
-# Preserve the README's relative links without bundling other local captures.
-for shot in docs/screenshots/{reader,split-view,editing,radial,wheel,tools,organize,lecture-sheets,settings}.png; do
-    if [[ -f "$root/$shot" ]]; then files+=("$shot"); fi
+# Preserve the README's relative links without bundling other local files.
+for asset in docs/nav/{install,study,split,edit,tools,shortcuts}.svg \
+             docs/screenshots/{reader,split-view,editing,radial,wheel,tools,organize,lecture-sheets,settings}.png; do
+    if [[ -f "$root/$asset" ]]; then files+=("$asset"); fi
 done
 isolated=true
 path_mode=auto

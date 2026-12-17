@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="126" height="44" viewBox="0 0 126 44">
+  <title>Shortcuts</title>
+  <rect x=".5" y="2.5" width="125" height="39" rx="19.5" fill="#292333" stroke="#4b405a"/>
+  <path transform="translate(13 12) scale(.8333)" fill="none" stroke="#cfb4ff" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" d="M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2zM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/>
+  <text x="76" y="27" text-anchor="middle" fill="#f5efff"
+        font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="15" font-weight="600">Shortcuts</text>
+</svg>
