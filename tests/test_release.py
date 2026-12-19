@@ -85,7 +85,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(os.access(launcher, os.X_OK))
         self.command("bash", "-n", launcher)
         app = self.data / "rt-pdf/app"
-        for module in ("study.py", "material.py", "appearance.py", "preferences.py", "printing.py",
+        for module in ("study.py", "material.py", "appearance.py", "preferences.py", "print_layout.py", "printing.py",
                        "pdf_audio.py", "pdf_signing.py"):
             self.assertTrue((app / module).is_file())
         readme = (app / "README.md").read_text(encoding="utf-8")

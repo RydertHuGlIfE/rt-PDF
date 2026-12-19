@@ -13,7 +13,6 @@ import pymupdf
 from PySide6.QtCore import Qt, QPoint, QPointF, QSettings, QMimeData, QUrl, QTimer
 from PySide6.QtGui import (QColor, QWheelEvent, QDropEvent, QDragEnterEvent,
                            QNativeGestureEvent, QPointingDevice)
-from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
@@ -1067,13 +1066,14 @@ os._exit(0)
         # Only replace the modal prompt. Exercise Qt's real print engine without
         # ever sending a test job to the machine's default printer.
         def accept(dialog):
-            printer = dialog.printer()
-            printer.setOutputFileName(str(output))
+            dialog.destination.setCurrentIndex(0)
             if configure:
-                configure(printer)
-            return 1
+                configure(dialog)
+            with patch("printing.QFileDialog.getSaveFileName", return_value=(str(output), "")):
+                dialog.submit.click()
+            return dialog.result()
 
-        return patch("printing.QPrintDialog.exec", accept)
+        return patch("printing.PrintDialog.exec", accept)
 
     def test_print_shortcut_includes_unsaved_edits_and_ink(self):
         original = self.path.read_bytes()
@@ -1089,7 +1089,7 @@ os._exit(0)
         editor.edit.setText("Changed")
         editor.op.color = QColor("blue")
         output = self.root / "printed.pdf"
-        with self.print_to_file(output, lambda p: p.setPrintRange(QPrinter.CurrentPage)), \
+        with self.print_to_file(output, lambda d: d.ranges.button(1).click()), \
                 patch("main.QMessageBox.warning") as warning:
             self.key(Qt.Key_P, Qt.ControlModifier)
         warning.assert_not_called()
@@ -1119,7 +1119,7 @@ os._exit(0)
         self.v.scroll_to_page(4, animate=False)
         self.wait()
         output = self.root / "rotated.pdf"
-        with self.print_to_file(output, lambda p: p.setPrintRange(QPrinter.CurrentPage)), \
+        with self.print_to_file(output, lambda d: d.ranges.button(1).click()), \
                 patch("main.QMessageBox.warning") as warning:
             self.w.btn_print.click()
         warning.assert_not_called()
@@ -1143,14 +1143,14 @@ os._exit(0)
         output = self.root / "range.pdf"
         names = []
 
-        def configure(printer):
-            names.append(printer.docName())
-            printer.setResolution(96)
-            printer.setPrintRange(QPrinter.PageRange)
-            printer.setFromTo(2, 3)
-            printer.setPageOrder(QPrinter.LastPageFirst)
-            printer.setCopyCount(2)
-            printer.setCollateCopies(True)
+        def configure(dialog):
+            names.append(dialog.printer.docName())
+            dialog.printer.setResolution(96)
+            dialog.ranges.button(3).click()
+            dialog.selected.setText("2-3")
+            dialog.order.setCurrentIndex(1)
+            dialog.copies.setValue(2)
+            dialog.collate.setChecked(True)
 
         with self.print_to_file(output, configure), patch("main.QMessageBox.warning") as warning:
             self.w.btn_print.click()
@@ -1166,10 +1166,163 @@ os._exit(0)
         warning.assert_not_called()
         self.assertEqual(names[-1], self.other.name)
 
+    def test_print_advanced_and_dropdown_mouse_interaction(self):
+        from printing import PrintDialog
+
+        def choose(box, row):
+            QTest.mouseClick(box, Qt.LeftButton, pos=box.rect().center())
+            self.wait()
+            view = box.view()
+            self.assertTrue(view.isVisible())
+            item = box.model().index(row, 0)
+            view.scrollTo(item)
+            self.wait()
+            pos = view.visualRect(item).center()
+            QTest.mouseMove(view.viewport(), pos)
+            QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=pos)
+            self.wait()
+            self.assertEqual(box.currentIndex(), row)
+            self.assertFalse(view.isVisible())
+
+        with pymupdf.open(self.path) as doc:
+            dialog = PrintDialog(self.w, self.v, doc)
+            dialog.destination.setCurrentIndex(0)
+            dialog.show()
+            self.addCleanup(dialog.close)
+            QTest.qWait(130)
+            self.assertFalse(dialog.preview.pixmap().isNull())
+            self.assertEqual(dialog.plan.sheets, 5)
+            QTest.mouseClick(dialog.next, Qt.LeftButton)
+            self.assertEqual(dialog.sheet, 1)
+            QTest.mouseClick(dialog.previous, Qt.LeftButton)
+            self.assertEqual(dialog.sheet, 0)
+            choose(dialog.destination, 0)
+            choose(dialog.paper, 1)
+            choose(dialog.orientation, 1)
+            QTest.mouseClick(dialog.tabs.button(1), Qt.LeftButton)
+            self.assertEqual(dialog.panel.currentIndex(), 1)
+            choose(dialog.color, 1)
+            choose(dialog.per_sheet, 2)
+            choose(dialog.order, 1)
+            choose(dialog.flow, 1)
+            choose(dialog.margins, 4)
+            self.assertTrue(dialog.custom.isVisible())
+            self.assertTrue(dialog.plan.gray and dialog.plan.down_first)
+            self.assertEqual(list(dialog.plan.pages), [4, 3, 2, 1, 0])
+            self.assertEqual(dialog.plan.sheets, 2)
+            dialog.sides[0].setValue(999)
+            self.assertFalse(dialog.submit.isEnabled())
+            dialog.sides[0].setValue(20)
+            self.assertTrue(dialog.submit.isEnabled())
+            QTest.mouseClick(dialog.tabs.button(0), Qt.LeftButton)
+            self.assertEqual(dialog.panel.currentIndex(), 0)
+            QTest.mouseClick(dialog.ranges.button(3), Qt.LeftButton)
+            self.assertTrue(dialog.selected.isVisible())
+            for invalid in ("", "0", "1, 6", "5-2", "1,,3"):
+                dialog.selected.setText(invalid)
+                self.assertFalse(dialog.submit.isEnabled())
+            dialog.selected.setText("1, 3–5")
+            self.assertTrue(dialog.submit.isEnabled())
+            dialog.reject()
+
+    def test_print_all_pages_on_custom_paper(self):
+        from printing import print_pdf
+        output = self.root / "custom.pdf"
+
+        def configure(dialog):
+            dialog.printer.setResolution(96)
+            dialog.paper.setCurrentIndex(dialog.paper.count() - 1)
+            dialog.units.setCurrentIndex(1)
+            dialog.paper_width.setValue(10)
+            dialog.paper_height.setValue(4.5)
+            dialog.units.setCurrentIndex(2)
+            self.assertAlmostEqual(dialog.paper_width.value(), 720)
+            self.assertAlmostEqual(dialog.paper_height.value(), 324)
+
+        with self.print_to_file(output, configure):
+            print_pdf(self.v, self.w)
+        with pymupdf.open(output) as doc:
+            self.assertEqual(len(doc), 5)
+            for page in doc:
+                self.assertAlmostEqual(page.rect.width, 720, delta=1)
+                self.assertAlmostEqual(page.rect.height, 324, delta=1)
+                self.assertEqual(len(page.get_image_info()), 1)
+
+    def test_print_selected_gapped_pages_and_multiple_pages_per_sheet(self):
+        from printing import print_pdf
+        output = self.root / "multiple.pdf"
+
+        def configure(dialog):
+            dialog.printer.setResolution(96)
+            dialog.ranges.button(3).click()
+            dialog.selected.setText("1, 3-5, 3")
+            dialog.per_sheet.setCurrentIndex(2)
+            dialog.color.setCurrentIndex(1)
+            dialog.flow.setCurrentIndex(1)
+            dialog.margins.setCurrentIndex(3)
+            self.assertEqual(dialog.plan.pages, [0, 2, 3, 4])
+
+        with self.print_to_file(output, configure):
+            print_pdf(self.v, self.w)
+        with pymupdf.open(output) as doc:
+            self.assertEqual(len(doc), 1)
+            page = doc[0]
+            images = page.get_image_info()
+            self.assertEqual(len(images), 4)
+            self.assertTrue(all(i["colorspace"] == 1 for i in images))
+            boxes = [pymupdf.Rect(i["bbox"]) for i in images]
+            self.assertLess(boxes[0].y0, boxes[1].y0)
+            self.assertLess(boxes[1].x0, boxes[2].x0)
+            self.assertTrue(all(box.x0 >= 55 and box.y0 >= 55 for box in boxes))
+            self.assertEqual([box.width > box.height for box in boxes], [False, True, False, True])
+
+    def test_print_current_view_uses_zoom_and_both_scroll_offsets(self):
+        from printing import print_pdf
+        output = self.root / "view.pdf"
+        self.v.set_zoom(3.5)
+        self.v.scroll_to_page(0, animate=False)
+        self.wait()
+        self.v._apply_scroll_values(self.point(4, 12).x() + self.v.horizontalScrollBar().value(),
+                                    self.point(4, 12).y() + self.v.verticalScrollBar().value())
+        self.wait()
+        page = self.v._screen_rect(0)
+        visible = self.v.viewport().rect()
+        self.assertTrue(page.contains(visible))
+        self.v.set_dark_pages(True)
+        with self.print_to_file(output, lambda d: d.ranges.button(2).click()):
+            print_pdf(self.v, self.w)
+        with pymupdf.open(output) as doc:
+            self.assertEqual(len(doc), 1)
+            image = pymupdf.Pixmap(doc, doc[0].get_images()[0][0])
+            self.assertAlmostEqual(image.width / image.height, visible.width() / visible.height(), delta=.01)
+            self.assertGreater(image.width, visible.width())
+            # The blue header starts at (10, 20) and extends across the viewport.
+            for x, y, blue in ((6, 36, False), (120, 36, True), (120, 130, False)):
+                pos = self.point(x, y)
+                sample = image.pixel(round(pos.x()*image.width/visible.width()),
+                                     round(pos.y()*image.height/visible.height()))
+                self.assertEqual(sample[0] < 245, blue)
+                self.assertGreater(sample[2], 245)
+
+    def test_print_current_view_keeps_spread_together(self):
+        from printing import print_pdf
+        self.page.btn_spread.click()
+        self.wait()
+        output = self.root / "spread.pdf"
+        with self.print_to_file(output, lambda d: d.ranges.button(2).click()):
+            print_pdf(self.v, self.w)
+        with pymupdf.open(output) as doc:
+            self.assertEqual(len(doc), 1)
+            images = doc[0].get_image_info()
+            self.assertGreaterEqual(len(images), 2)
+            left, right = [pymupdf.Rect(i["bbox"]) for i in images[:2]]
+            self.assertLess(left.x1, right.x0)
+            self.assertAlmostEqual(left.y0, right.y0, delta=1)
+
     def test_print_cancel_failure_and_source_protection(self):
         editor = self.edit()
         editor.edit.setText("Still editing")
-        with patch("printing.QPrintDialog.exec", return_value=0):
+        with patch("printing.PrintDialog.exec", return_value=0):
             self.w.btn_print.click()
         self.assertTrue(editor.isVisible())
         self.assertEqual(editor.edit.text(), "Still editing")
@@ -1181,7 +1334,7 @@ os._exit(0)
         existing = self.root / "existing.pdf"
         existing.write_bytes(b"original")
         with self.print_to_file(existing), patch("main.QMessageBox.warning") as warning, \
-                patch("printing._draw_page", side_effect=RuntimeError("render failed")):
+                patch("print_layout._draw_page", side_effect=RuntimeError("render failed")):
             self.w.btn_print.click()
         warning.assert_called_once()
         self.assertEqual(existing.read_bytes(), b"original")
@@ -1193,7 +1346,7 @@ os._exit(0)
         self.w.new_tab()
         self.wait()
         self.assertFalse(self.w.btn_print.isVisible())
-        with patch("printing.QPrintDialog.exec") as dialog:
+        with patch("printing.PrintDialog.exec") as dialog:
             self.key(Qt.Key_P, Qt.ControlModifier)
         dialog.assert_not_called()
 

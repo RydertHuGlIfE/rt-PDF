@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "$0")" && pwd -P)
 # The release script uses the same allowlist. Never package a venv or personal PDFs.
 files=(
     annotation.py appearance.py preferences.py homepage.py main.py material.py newui.py organizer.py pdf_compression.py
-    pdf_audio.py pdf_ops.py pdf_picker.py pdf_signing.py presentation.py printing.py reading.py recovery.py sidebar.py
+    pdf_audio.py pdf_ops.py pdf_picker.py pdf_signing.py presentation.py print_layout.py printing.py reading.py recovery.py sidebar.py
     smooth_pdf.py split_dialog.py study.py text_editor.py tool_jobs.py toolkit.py
     ui_icons.py workspace.py LICENSE README.md requirements.txt
 )

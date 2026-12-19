@@ -123,7 +123,16 @@ The first signature includes your pending edits. To add a signature to an alread
 
 ### Print a PDF
 
-Press `Ctrl+P` or click the printer beside **Focus mode**. Choose a printer or **Print to File (PDF)**. Expand **Options** to set copies and print the current page, a range or the whole document.
+Press `Ctrl+P` or click the printer beside **Focus mode**. Choose a printer or **Print to File (PDF)**. Use the arrows below the preview to check each sheet.
+
+| Print range | What prints |
+| --- | --- |
+| **All pages** | The whole PDF in the active pane |
+| **Current page** | The full current page, regardless of zoom |
+| **Current view** | Only the visible PDF content, including any adjacent pages in the same view |
+| **Selected pages** | Page numbers and ranges such as `1, 3-5, 8`. Overlapping ranges print each page once. |
+
+Set the paper size, orientation and copies under **General**. For custom paper, enter width and height in millimeters, inches or points. **Advanced** controls color, pages per sheet, page order and margins. Two-sided printing appears for supported printers. For four or more pages per sheet, choose whether to fill rows or columns first.
 
 Unsaved text edits, highlights and drawings appear in the printout. Search results stay on screen. **Print to File** creates a flattened copy. Choose **Save As** to keep selectable text and editable annotations.
 
