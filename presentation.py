@@ -94,7 +94,7 @@ class Presentation(QDialog):
         pixels = QSize(round(rect.width() * dpr), round(rect.height() * dpr))
         key = (self.page, pixels, dpr)
         if key != self._image_key:
-            self._image = self.viewer.doc.render(self.page, pixels)
+            self._image = self.viewer.render_page(self.page, pixels)
             self._image.setDevicePixelRatio(dpr)
             self._image_key = key
         with QPainter(self) as painter:

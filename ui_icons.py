@@ -9,6 +9,8 @@ from PySide6.QtSvg import QSvgRenderer
 from appearance import theme
 
 PATHS = {
+    "audio": "M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14",
+    "signature": "M3 17q4-3 7-10c3-7 6-1 1 5-6 8-7 2 0 1q2-1 2 2l3-3q0 4 5 1M3 20h18",
     "print": "M6 8V3h12v5M6 17H4q-2 0-2-2v-5q0-2 2-2h16q2 0 2 2v5q0 2-2 2h-2M6 14h12v7H6zM17 11h1",
     "focus": "M9 3H5q-2 0-2 2v4M15 3h4q2 0 2 2v4M3 15v4q0 2 2 2h4M21 15v4q0 2-2 2h-4",
     "settings": "M10 2h4l.6 2.7 2 .9 2.4-1.3 2.8 4-2.1 1.9v3.6l2.1 1.9-2.8 4-2.4-1.3-2 .9L14 22h-4l-.6-2.7-2-.9L5 19.7l-2.8-4 2.1-1.9v-3.6L2.2 8.3l2.8-4 2.4 1.3 2-.9z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0",

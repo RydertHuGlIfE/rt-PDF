@@ -325,6 +325,10 @@ class TextEditManager:
         except (OSError, RuntimeError, ValueError) as error:
             print(f"Error opening text layer: {error}")
 
+    @property
+    def source_document(self):
+        return self._source
+
     def spans(self, page):
         """Index only requested pages. Keep search and long reading sessions bounded."""
         if page not in self.pdf_spans:

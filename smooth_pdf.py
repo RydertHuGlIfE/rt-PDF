@@ -1,4 +1,7 @@
 import math
+import os
+import shutil
+from tempfile import TemporaryDirectory
 from collections import deque, OrderedDict
 from time import monotonic
 from bisect import bisect_left
@@ -6,7 +9,7 @@ from bisect import bisect_left
 from PySide6.QtCore import (
     Qt, QEvent, QTimer, QSize, QRect, QRectF, QPointF, QElapsedTimer, Signal
 )
-from PySide6.QtGui import QPainter, QColor, QPen
+from PySide6.QtGui import QPainter, QColor, QPen, QImage
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 from PySide6.QtPdf import QPdfDocument
 
@@ -19,6 +22,7 @@ from text_editor import (
 )
 from newui import FloatingBottomHud, darken_page
 from appearance import ink, theme
+from ui_icons import icon
 
 
 class SmoothPdfViewer(QAbstractScrollArea):
@@ -26,6 +30,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
     zoomChanged = Signal(float)
     dirtyChanged = Signal(bool)
     documentLoaded = Signal()
+    audioRequested = Signal(int)
     textLayerChanged = Signal()
 
     TOUCHPAD_GAIN = 6.0                #inc speed
@@ -196,6 +201,19 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.inline_editor.commit()
         if not self.current_pdf_path:
             return False
+        if self.ann_manager.has_signatures:
+            try:
+                if os.path.exists(output_path) and os.path.samefile(output_path, self.current_pdf_path):
+                    return False
+                if not self._undo_sources:
+                    # Even an unchanged full PDF rewrite invalidates a signature.
+                    with TemporaryDirectory(dir=os.path.dirname(output_path) or ".") as folder:
+                        temp = os.path.join(folder, "copy.pdf")
+                        shutil.copyfile(self.current_pdf_path, temp)
+                        os.replace(temp, output_path)
+                    return self.reload_preserving_view(output_path)
+            except OSError:
+                return False
         ok = self.ann_manager.save_to_pdf(
             self.current_pdf_path,
             output_path,
@@ -579,6 +597,12 @@ class SmoothPdfViewer(QAbstractScrollArea):
         return QRectF(rect.x() + pdf_rect.x() * sx, rect.y() + pdf_rect.y() * sy,
                       pdf_rect.width() * sx, pdf_rect.height() * sy)
 
+    def _audio_buttons(self, page, rect):
+        for index, clip in enumerate(self.ann_manager.recordings):
+            if clip.page == page and clip.rect:
+                center = self._page_to_screen_rect(page, clip.rect, rect).center().toPoint()
+                yield index, QRect(center.x() - 12, center.y() - 12, 24, 24)
+
     def _text_rect(self, page, bounds, rect=None):
         # Text operations use the unrotated PDF coordinates required at save time.
         bounds = self.page_text(page).transform.mapRect(bounds)
@@ -642,9 +666,27 @@ class SmoothPdfViewer(QAbstractScrollArea):
     def _render_size(w, h, dpr):
         return QSize(max(1, round(w * dpr)), max(1, round(h * dpr)))
 
+    def render_page(self, index, size):
+        image = self.doc.render(index, size)
+        # Qt PDF omits signature widgets, even with its Annotations flag set.
+        # Composite only their bounded regions before caching the page.
+        boxes = self.ann_manager.signature_rects.get(index)
+        doc = self.text_manager.source_document
+        if not boxes or image.isNull() or doc is None:
+            return image
+        import pymupdf
+        with QPainter(image) as painter:
+            page = doc[index]
+            matrix = pymupdf.Matrix(size.width() / page.rect.width, size.height() / page.rect.height)
+            for box in boxes:
+                pix = page.get_pixmap(matrix=matrix, clip=box, annots=True)
+                patch = QImage(pix.samples_mv, pix.width, pix.height, pix.stride, QImage.Format_RGB888)
+                painter.drawImage(pix.x, pix.y, patch)
+        return image
+
     def _render(self, i, w, h):
         dpr = self.devicePixelRatioF()
-        img = self.doc.render(i, self._render_size(w, h, dpr))
+        img = self.render_page(i, self._render_size(w, h, dpr))
         img.setDevicePixelRatio(dpr)
         self._cache[i] = (self.zoom, img)
         return img
@@ -752,6 +794,11 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
         if not presenting:
             self._paint_ranges(p, i, rect)
+            for _, button in self._audio_buttons(i, rect):
+                p.setPen(Qt.NoPen)
+                p.setBrush(ink("#cfb4ff"))
+                p.drawEllipse(button)
+                icon("audio", "#35155e").paint(p, button.adjusted(3, 3, -3, -3))
 
         if (not presenting and self.current_tool == ToolType.TEXT_EDIT
                 and self._hover_span is not None and self._hover_span.page_index == i):
@@ -868,6 +915,12 @@ class SmoothPdfViewer(QAbstractScrollArea):
                     return
             self.clear_selection()
             page, pt, _ = self._screen_to_page(pos)
+            if page is not None and self.current_tool == ToolType.HAND:
+                for index, button in self._audio_buttons(page, self._screen_rect(page)):
+                    if button.contains(pos):
+                        self.audioRequested.emit(index)
+                        event.accept()
+                        return
             if self.columns == 2 and page is not None:
                 self._requested_page = page
                 self.viewport().update()
@@ -1056,7 +1109,11 @@ class SmoothPdfViewer(QAbstractScrollArea):
             return
 
         if self.current_tool == ToolType.HAND:
-            page, pt, _ = self._screen_to_page(event.position().toPoint())
+            pos = event.position().toPoint()
+            page, pt, rect = self._screen_to_page(pos)
+            if page is not None and any(b.contains(pos) for _, b in self._audio_buttons(page, rect)):
+                self.viewport().setCursor(Qt.PointingHandCursor)
+                return
             over_text = page is not None and self.page_text(page).position(pt) is not None
             self.viewport().setCursor(Qt.CursorShape.IBeamCursor if over_text else Qt.CursorShape.OpenHandCursor)
             return

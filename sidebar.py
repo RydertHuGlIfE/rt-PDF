@@ -213,7 +213,7 @@ class ThumbnailSidebar(QWidget):
         scale = min(box_w / max(page_sz.width(), 1.0), box_h / max(page_sz.height(), 1.0))
         tw = max(1, int(page_sz.width() * scale))
         th = max(1, int(page_sz.height() * scale))
-        img = self._doc.render(page_idx, QSize(tw, th))
+        img = self.viewer.render_page(page_idx, QSize(tw, th))
         if not img.isNull():
             page = QPixmap(tw, th)
             page.fill(QColor("white"))

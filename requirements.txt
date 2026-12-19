@@ -9,3 +9,6 @@ Pillow>=10.0.0
 
 # PDF annotation loading and saving (PyMuPDF)
 PyMuPDF>=1.26.1
+
+# Local PKCS#12 and PDF signatures
+pyHanko>=0.29,<0.39

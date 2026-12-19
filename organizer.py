@@ -184,7 +184,7 @@ class Organizer(QDialog):
                     break
         size = self.viewer.doc.pagePointSize(index).toSize().scaled(252, 308, Qt.KeepAspectRatio)
         pix = QPixmap(size)
-        image = self.viewer.doc.render(index, size)
+        image = self.viewer.render_page(index, size)
         with QPainter(pix) as painter:
             self.viewer.draw_page(painter, index, QRect(0, 0, size.width(), size.height()),
                                   image, presenting=True)

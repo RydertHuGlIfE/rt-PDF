@@ -1,3 +1,9 @@
+# Local signing identities
+*.p12
+*.pfx
+*.P12
+*.PFX
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

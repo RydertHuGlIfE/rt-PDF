@@ -473,6 +473,17 @@ class PDFReader(QMainWindow):
         add.clicked.connect(self.new_tab)
         strip.addWidget(add)
         strip.addStretch()
+        self.audio_dialog = None
+        self.btn_audio = ShapeButton(symbol="audio", height=38, padding=9)
+        self.btn_audio.setAccessibleName("Embedded audio")
+        self.btn_audio.setToolTip("Embedded audio (Ctrl+Shift+A)")
+        self.btn_audio.clicked.connect(lambda: self.show_audio(self.pages.currentWidget()))
+        strip.addWidget(self.btn_audio)
+        self.btn_sign = ShapeButton("Sign", symbol="signature", height=38, padding=12)
+        self.btn_sign.setAccessibleName("Digitally sign PDF")
+        self.btn_sign.setToolTip("Digitally sign a copy (Ctrl+Shift+D)")
+        self.btn_sign.clicked.connect(lambda: self.sign_document(self.pages.currentWidget()))
+        strip.addWidget(self.btn_sign)
         self.btn_print = ShapeButton(symbol="print", height=38, padding=9)
         self.btn_print.setAccessibleName("Print")
         self.btn_print.setToolTip("Print the active PDF (Ctrl+P)")
@@ -521,6 +532,7 @@ class PDFReader(QMainWindow):
         style(self.tab_divider, "background: #302a39;")
         body.addWidget(self.tab_divider)
         self.pages = Workspace()
+        self.pages.currentChanged.connect(self._close_audio)
         self.pages.paneFocused.connect(self.tabbar.setCurrentIndex)
         self.pages.splitChanged.connect(self._split_changed)
         body.addWidget(self.pages, 1)
@@ -548,6 +560,8 @@ class PDFReader(QMainWindow):
         for name, seq, slot in (
             ("Find", "Ctrl+F", lambda page: page.find_bar.open()),
             ("Print", QKeySequence.StandardKey.Print, self.print_document),
+            ("Digitally sign PDF", "Ctrl+Shift+D", self.sign_document),
+            ("Embedded audio", "Ctrl+Shift+A", self.show_audio),
             ("Present", "F5", lambda page: page.present()),
             ("Organize pages", "Ctrl+Shift+O", self.organize),
             ("Pages", "F4", self._toggle_sidebar),
@@ -856,6 +870,8 @@ class PDFReader(QMainWindow):
             self.vertical_tabs.setCurrentRow(index)
         widget = self.pages.currentWidget()
         self.setWindowTitle(f"{self.tabbar.tabText(index)} · rt-PDF")
+        self.btn_audio.setVisible(isinstance(widget, ViewerPage) and bool(widget.viewer.ann_manager.recordings))
+        self.btn_sign.setVisible(isinstance(widget, ViewerPage))
         self.btn_print.setVisible(isinstance(widget, ViewerPage))
         self.btn_focus.setVisible(isinstance(widget, ViewerPage))
         self.btn_split.setVisible(isinstance(widget, ViewerPage))
@@ -960,6 +976,7 @@ class PDFReader(QMainWindow):
             return
         QSettings("rt-PDF", "rt-PDF").setValue("lastPdfFolder", os.path.dirname(path))
         page.draft = Draft(page.viewer)
+        page.viewer.audioRequested.connect(lambda index: self.show_audio(page, index))
         page.sidebar.load_document(page.viewer.doc)
         page.sidebar.btn_organize.clicked.connect(lambda: self.organize(page))
         page.openRequested.connect(self.open_pdf_in_current_tab)
@@ -996,6 +1013,40 @@ class PDFReader(QMainWindow):
             self.open_document(dialog.output)
         dialog.deleteLater()
 
+    def _close_audio(self):
+        if self.audio_dialog:
+            self.audio_dialog.close()
+
+    def show_audio(self, page, index=None):
+        if not page.viewer.ann_manager.recordings:
+            self.statusBar().showMessage("No supported embedded audio in this PDF", 3000)
+            return
+        if self.audio_dialog is None:
+            from pdf_audio import AudioDialog
+            self.audio_dialog = AudioDialog(page.viewer)
+            self.audio_dialog.finished.connect(lambda: setattr(self, "audio_dialog", None))
+        dialog = self.audio_dialog
+        dialog.show()
+        dialog.raise_()
+        if index is not None:
+            dialog.track.setCurrentIndex(index)
+            dialog.toggle()
+
+    def sign_document(self, page):
+        page.viewer.stop_scrolling()
+        page.viewer.inline_editor.commit()
+        try:
+            from pdf_signing import SignDialog
+            dialog = SignDialog(page.viewer, page.draft.source)
+        except Exception as error:
+            QMessageBox.warning(self, "Sign PDF", f"Could not prepare this PDF for signing.\n\n{error}")
+            return
+        if dialog.exec():
+            result = self.open_document(str(dialog.output))
+            if result and dialog.preview.isEnabled():
+                result.viewer.scroll_to_page(dialog.page, animate=False)
+        dialog.deleteLater()
+
     def print_document(self, page):
         try:
             from printing import print_pdf
@@ -1008,13 +1059,27 @@ class PDFReader(QMainWindow):
 
     def save_document(self, page, save_as=False):
         path = page.viewer.current_pdf_path
+        page.viewer.inline_editor.commit()
+        signed = page.viewer.ann_manager.has_signatures
+        if signed and not save_as:
+            if not page.property("dirty"):
+                self.statusBar().showMessage("Signed PDF unchanged", 2500)
+                return
+            save_as = True
+        if signed and page.property("dirty"):
+            if QMessageBox.warning(
+                self, "Signed PDF", "Saving edits will invalidate signatures in the edited copy. "
+                "The original will be preserved. Save a separate copy?",
+                QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Cancel
+            ) != QMessageBox.Save:
+                return
         if save_as:
-            path, _ = QFileDialog.getSaveFileName(self, "Save PDF as", path, "PDF files (*.pdf)")
+            default = os.path.splitext(path)[0] + "_copy.pdf" if signed else path
+            path, _ = QFileDialog.getSaveFileName(self, "Save PDF as", default, "PDF files (*.pdf)")
             if not path:
                 return
             if not path.lower().endswith(".pdf"):
                 path += ".pdf"
-        page.viewer.inline_editor.commit()
         if page.viewer.save_document(path):
             page.sidebar.load_document(page.viewer.doc)
             self._document_title(page, False)

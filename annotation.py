@@ -129,6 +129,9 @@ class AnnotationManager:
     def __init__(self):
         self.pages_annotations: Dict[int, List[AnnotationStroke]] = {}
         self.outline = []
+        self.recordings = []
+        self.signature_rects = {}
+        self.has_signatures = False
         self.undo_stack = []
         self.redo_stack = []
 
@@ -217,6 +220,9 @@ class AnnotationManager:
     def load_from_pdf(self, input_path: str):
         self.pages_annotations.clear()
         self.outline.clear()
+        self.recordings.clear()
+        self.signature_rects.clear()
+        self.has_signatures = False
         self.undo_stack.clear()
         self.redo_stack.clear()
         try:
@@ -245,19 +251,48 @@ class AnnotationManager:
         except (ValueError, RuntimeError):
             pass  # A broken outline should not prevent loading annotations.
         for page_idx in range(len(doc)):
-            if not doc.page_annot_xrefs(page_idx):
+            refs = doc.page_annot_xrefs(page_idx)
+            if not refs:
                 continue
             page = doc[page_idx]
+            if any(r[1] == pymupdf.PDF_ANNOT_WIDGET for r in refs):
+                try:
+                    for widget in page.widgets(types=[pymupdf.PDF_WIDGET_TYPE_SIGNATURE]):
+                        if widget.is_signed:
+                            self.has_signatures = True
+                            rect = widget.rect * page.rotation_matrix & page.rect
+                            if not rect.is_empty:
+                                self.signature_rects.setdefault(page_idx, []).append(rect)
+                except (ValueError, RuntimeError, TypeError):
+                    self.has_signatures |= doc.get_sigflags() == 3
             for a in page.annots():
                 try:
                     self._read_mark(page, page_idx, a)
                 except (IndexError, ValueError, RuntimeError, TypeError) as error:
                     print(f"Skipping invalid annotation on page {page_idx + 1}: {error}")
+        if doc.embfile_count():
+            from pdf_audio import Recording, audio_filename
+            for index, key in enumerate(doc.embfile_names()):
+                name = key
+                if not audio_filename(name):
+                    info = doc.embfile_info(index)
+                    name = info.get("ufilename") or info.get("filename")
+                if audio_filename(name):
+                    self.recordings.append(Recording(name, attachment_key=key))
 
     def _read_mark(self, page, page_idx, a):
         import pymupdf
 
         atype = a.type[0]
+        if atype in (pymupdf.PDF_ANNOT_SOUND, pymupdf.PDF_ANNOT_FILE_ATTACHMENT):
+            from pdf_audio import Recording, audio_filename
+            sound = atype == pymupdf.PDF_ANNOT_SOUND
+            name = (a.info.get("content") or "Recording") if sound else a.file_info["filename"]
+            if sound or audio_filename(name):
+                r = a.rect * page.rotation_matrix
+                rect = QRectF(r.x0, r.y0, r.width, r.height)
+                self.recordings.append(Recording(name, page_idx, a.xref, rect, sound))
+            return
 
         # PyMuPDF reports an unspecified opacity as -1 (fully opaque).
         opacity = a.opacity if a.opacity >= 0 else 1.0

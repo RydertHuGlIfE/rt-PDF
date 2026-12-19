@@ -64,6 +64,12 @@ Open a textbook, click **Split view** and choose your lab guide. Drag the divide
 | Read at night | **Dark pages** to invert screen colors while keeping saved and printed colors intact |
 | Keep several papers open | **Vertical tabs** and **Expand** to see filenames |
 
+### Play embedded audio
+
+Click a speaker on the page or press `Ctrl+Shift+A` to browse recordings in the active PDF. Select a track, press **Play** and drag the slider to seek. Switching documents stops playback.
+
+The player supports standard PDF sound annotations and embedded audio files such as WAV, MP3, Ogg and FLAC. Playback depends on the codecs available to Qt. External links, scripts and multimedia presentations are outside the player's scope.
+
 <details>
 <summary>Finding files and navigating large documents</summary>
 
@@ -106,6 +112,14 @@ Drafts contain **unencrypted edit data**, including text, under `~/.config/rt-PD
 Saving, undoing all changes or explicitly discarding edits clears the draft. If the original file is missing or its size or modification time has changed, rt-PDF keeps the draft and skips automatic restoration.
 
 </details>
+
+### Digitally sign a PDF
+
+Click **Sign** beside the printer or press `Ctrl+Shift+D`. Choose a PKCS#12 identity (`.p12` or `.pfx`) containing your certificate and private key. Enter its password if needed.
+
+Pick an empty signature field, place a visible stamp on the current page by clicking the preview, or choose **Invisible signature**. Add an optional reason, then click **Sign and save copy**. The signed PDF opens in a new tab. Its public certificate identifies the signer. Your private key and password stay local.
+
+The first signature includes your pending edits. To add a signature to an already signed PDF, leave the content unchanged. Editing or flattening a signed PDF can invalidate earlier signatures. A recipient's PDF viewer determines whether it trusts your certificate.
 
 ### Print a PDF
 
@@ -162,6 +176,7 @@ Open **Settings** with `Ctrl+,` or the gear at the top right. Choose an accent c
 | Zoom in or out | `Ctrl` + `+` / `Ctrl` + `-` | Tool controls | `A` |
 | Fit width | `Ctrl+0` | Apply a note | `Ctrl+Enter` |
 | Print the active PDF | `Ctrl+P` | Undo or redo | `Ctrl+Z` / `Ctrl+Y` |
+| Embedded audio | `Ctrl+Shift+A` | Sign a copy | `Ctrl+Shift+D` |
 
 <details>
 <summary>Tabs, saving and workspace shortcuts</summary>
