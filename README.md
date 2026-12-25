@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="#install-on-linux"><img src="docs/nav/install.svg" alt="Install on Linux"></a>
-  <a href="#study-notes"><img src="docs/nav/study.svg" alt="Study notes"></a>
+  <a href="#studynotes"><img src="docs/nav/study.svg" alt="Study notes"></a>
   <a href="#read-side-by-side"><img src="docs/nav/split.svg" alt="Split view"></a>
   <a href="#edit-pdf-text"><img src="docs/nav/edit.svg" alt="Editing"></a>
   <a href="#pdf-tools"><img src="docs/nav/tools.svg" alt="PDF tools"></a>
