@@ -582,6 +582,90 @@ os._exit(0)
         self.drag(a, self.point(40, 34), Qt.MiddleButton)
         self.assertGreater(self.v.verticalScrollBar().value(), 0)
 
+    def test_smooth_scroll_cache_miss_and_preview_refinement(self):
+        v = self.v
+        self.page.btn_smooth.setChecked(True)
+        # Force a draft at normal test-window sizes, even on small screens.
+        v.SCROLL_PREVIEW_PIXELS = 140_000
+        v.set_zoom(1.6)
+        v.scroll_to_page(0, animate=False)
+        QTest.qWait(180)
+        v._cache.clear()
+        pos = QPointF(160, 100)
+        dy = round((v._screen_rect(3).y() + 30) / v.TOUCHPAD_GAIN)
+        with patch.object(v, "render_page", wraps=v.render_page) as sync_render, \
+                patch.object(v.doc, "pagePointSize", wraps=v.doc.pagePointSize) as page_size:
+            wheel = QWheelEvent(pos, pos, QPoint(0, -dy), QPoint(), Qt.NoButton, Qt.NoModifier,
+                                Qt.ScrollPhase.ScrollMomentum, False)
+            self.app.sendEvent(v.viewport(), wheel)
+            self.assertTrue(v.scrolling())
+            v._momentum.start(2000)
+            v.viewport().repaint()
+            self.assertIn(3, v._visible)
+            for _ in range(50):
+                if 3 in v._cache:
+                    break
+                QTest.qWait(10)
+            self.assertIn(3, v._cache)
+            zoom, preview = v._cache[3]
+            self.assertIsNone(zoom)
+            self.assertFalse(preview.isNull())
+            self.assertLess(preview.width() * preview.height(), 142_000)
+            # Ending momentum should sharpen the visible page without another
+            # scroll or an expensive paintEvent on the UI thread.
+            v.stop_scrolling()
+            for _ in range(50):
+                if v._cache[3][0] == v.zoom:
+                    break
+                QTest.qWait(10)
+            zoom, sharp = v._cache[3]
+            self.assertEqual(zoom, v.zoom)
+            self.assertGreater(sharp.width(), preview.width())
+            sync_render.assert_not_called()
+            page_size.assert_not_called()
+
+    def test_smooth_scroll_prefetch_tracks_direction_and_ignores_old_jobs(self):
+        v = self.v
+        self.page.btn_smooth.setChecked(True)
+        v.set_zoom(1.5)
+        v.scroll_to_page(3, animate=False)
+        QTest.qWait(180)
+        v._cache.clear()
+        v.scroll_to_page(0)
+        self.assertTrue(v.scroll_timer.isActive())
+        v._apply_scroll_values(0, v._pages[2].y() + 20)
+        v.viewport().repaint()
+        self.assertEqual(next(v._prefetch_candidates()), 1)
+        v._prefetch()
+        request = v._pending
+        self.assertIsNotNone(request)
+        v._prefetch()
+        self.assertEqual(v._pending, request)
+        # A finished render from the previous file must not populate the
+        # new file's cache, even if the zoom and page geometry are identical.
+        self.assertTrue(v.load(str(self.other)))
+        self.assertFalse(v._pending)
+        v._page_ready(0, None, None, None, request[0])
+        self.assertFalse(v._cache)
+        QTest.qWait(180)
+        self.assertIn(0, v._cache)
+        self.assertFalse(v._cache[0][1].isNull())
+        self.assertIn("Delta", v.page_text(0).text)
+
+    def test_thumbnail_decoding_waits_for_smooth_scroll(self):
+        sidebar = self.page.sidebar
+        self.page.btn_sidebar.setChecked(True)
+        self.page.btn_smooth.setChecked(True)
+        self.v.scroll_to_page(3)
+        sidebar._rendered.clear()
+        with patch.object(self.v, "render_page", wraps=self.v.render_page) as render:
+            sidebar._render_next_thumbnail()
+            render.assert_not_called()
+            self.assertTrue(sidebar._thumbnail_timer.isActive())
+            self.v.stop_scrolling()
+            sidebar._render_next_thumbnail()
+            render.assert_called_once()
+
     def test_page_cache_budget_during_reading_zoom_and_tab_close(self):
         path = self.root / "long.pdf"
         with pymupdf.open() as doc:
@@ -600,8 +684,10 @@ os._exit(0)
             v.verticalScrollBar().setValue(v.verticalScrollBar().value() + 32)
             self.wait()
             self.assertEqual(v._visible, {i})
-            v._prefetch()
-            v._prefetch()
+            for _ in range(50):
+                if i + 1 in v._cache:
+                    break
+                QTest.qWait(10)
             self.assertEqual(set(v._cache), {i, i + 1})
             self.assertLessEqual(sum(img.sizeInBytes() for _, img in v._cache.values()),
                                  v.PAGE_CACHE_BYTES)

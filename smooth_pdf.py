@@ -11,7 +11,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QPainter, QColor, QPen, QImage
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication
-from PySide6.QtPdf import QPdfDocument
+from PySide6.QtPdf import QPdfDocument, QPdfPageRenderer
 
 from reading import PageText, FindBar
 
@@ -44,11 +44,20 @@ class SmoothPdfViewer(QAbstractScrollArea):
     MAX_ZOOM = 5.0
     GAP = 14
     PAGE_CACHE_BYTES = 64 * 1024 * 1024
+    SCROLL_PREVIEW_PIXELS = 1_300_000
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pan = None
+        # Qt destroys children in creation order. Stop the renderer before
+        # destroying the PDF it reads, even when the tab closes mid-render.
+        self._renderer = QPdfPageRenderer(self)
         self.doc = QPdfDocument(self)
+        self._renderer.pageRendered.connect(self._page_ready)
+        self._pending = None
+        self._direction = 1
+        self._fast = False
+        self._last_y = 0
         self.verticalScrollBar().setSingleStep(40)
         self.horizontalScrollBar().setSingleStep(40)
         self.viewport().setMouseTracking(True)
@@ -134,13 +143,16 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._flick_timer.setInterval(16)
         self._flick_timer.timeout.connect(self._advance_flick)
 
+        # Platform momentum events deliver positions without using scroll_timer.
+        self._momentum = QTimer(self, singleShot=True, interval=100)
+        self._momentum.timeout.connect(self.viewport().update)
+
         self._sharp = QTimer(self)
         self._sharp.setSingleShot(True)
         self._sharp.timeout.connect(self.viewport().update)
 
         self._prefetch_timer = QTimer(self)
         self._prefetch_timer.setSingleShot(True)
-        self._prefetch_timer.setInterval(16)
         self._prefetch_timer.timeout.connect(self._prefetch)
 
         for bar in (self.verticalScrollBar(), self.horizontalScrollBar()):
@@ -153,6 +165,11 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.stop_scrolling()
         self._end_pan()
         self._prefetch_timer.stop()
+        self._pending = None
+        self._direction = 1
+        self._fast = False
+        self._last_y = 0
+        self._renderer.setDocument(None)
         self._visible.clear()
         self._requested_page = None
         self.inline_editor.cancel()
@@ -160,6 +177,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         if err != QPdfDocument.Error.None_:
             return False
         self.current_pdf_path = path
+        self._renderer.setDocument(self.doc)
         self._sizes = [self.doc.pagePointSize(i) for i in range(self.doc.pageCount())]
         self._cache.clear()
         self._undo_sources.clear()
@@ -514,7 +532,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
             y = 8
             while any(s.tool == ToolType.NOTE and s.rect.intersects(QRectF(8, y, 18, 18)) for s in marks):
                 y += 23
-            height = self.doc.pagePointSize(page).height()
+            height = self._sizes[page].height()
             stroke = AnnotationStroke(ToolType.NOTE, page, text=text,
                                       rect=QRectF(8, min(y, max(0, height - 20)), 18, 18))
             self.ann_manager.add_stroke(stroke)
@@ -582,7 +600,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         for i in range(first, min(first + self.columns, len(self._pages))):
             rect = self._screen_rect(i)
             if rect.contains(pos):
-                pts = self.doc.pagePointSize(i)
+                pts = self._sizes[i]
                 pt_x = (pos.x() - rect.x()) / rect.width() * pts.width()
                 pt_y = (pos.y() - rect.y()) / rect.height() * pts.height()
                 return i, QPointF(pt_x, pt_y), rect
@@ -591,7 +609,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
     def _page_to_screen_rect(self, page_idx, pdf_rect, rect=None):
         if rect is None:
             rect = self._screen_rect(page_idx)
-        pts = self.doc.pagePointSize(page_idx)
+        pts = self._sizes[page_idx]
         sx = rect.width() / max(pts.width(), 1.0)
         sy = rect.height() / max(pts.height(), 1.0)
         return QRectF(rect.x() + pdf_rect.x() * sx, rect.y() + pdf_rect.y() * sy,
@@ -667,11 +685,14 @@ class SmoothPdfViewer(QAbstractScrollArea):
         return QSize(max(1, round(w * dpr)), max(1, round(h * dpr)))
 
     def render_page(self, index, size):
-        image = self.doc.render(index, size)
+        return self._with_signatures(index, self.doc.render(index, size))
+
+    def _with_signatures(self, index, image):
         # Qt PDF omits signature widgets, even with its Annotations flag set.
         # Composite only their bounded regions before caching the page.
         boxes = self.ann_manager.signature_rects.get(index)
         doc = self.text_manager.source_document
+        size = image.size()
         if not boxes or image.isNull() or doc is None:
             return image
         import pymupdf
@@ -691,54 +712,103 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._cache[i] = (self.zoom, img)
         return img
 
+    def scrolling(self):
+        return (self.scroll_timer.isActive() or self._flick_timer.isActive()
+                or self._pan is not None or self._momentum.isActive())
+
     def _get_image(self, i, w, h):
         entry = self._cache.get(i)
-        if entry and entry[0] == self.zoom:
-            return entry[1]
-        if entry and self._sharp.isActive():
-            return entry[1]
+        if entry:
+            zoom, image = entry
+            if zoom == self.zoom and image.devicePixelRatio() == self.devicePixelRatioF():
+                # A single oversized visible raster can leave no space even
+                # for the next preview. Shrink it once when motion begins.
+                if (self.scrolling() and image.sizeInBytes() > self.PAGE_CACHE_BYTES
+                        and image.width() * image.height() > self.SCROLL_PREVIEW_PIXELS):
+                    ratio = math.sqrt(self.SCROLL_PREVIEW_PIXELS / (image.width() * image.height()))
+                    image = image.scaled(image.size() * ratio)
+                    self._cache[i] = (None, image)
+                return image
+            # A None zoom marks a scroll preview. Refine it in the background.
+            if zoom is None or self._sharp.isActive() or self.scrolling() or self._pending:
+                return image
+        # Never wait on PDFium from an animation frame, even on a cache miss.
+        if self.scrolling() or self._pending:
+            return QImage()
         return self._render(i, w, h)
 
+    def _page_pixels(self, i):
+        rect = self._pages[i]
+        size = self._render_size(round(rect.width()), round(rect.height()), self.devicePixelRatioF())
+        pixels = size.width() * size.height()
+        if self.scrolling() and (self._fast or 3 * pixels * 4 > self.PAGE_CACHE_BYTES):
+            # Keep full resolution when it is already in the cache. Prefer
+            # smaller previews if three full pages would not fit at this zoom.
+            entry = self._cache.get(i)
+            if entry and entry[0] == self.zoom:
+                return entry[1].size()
+            if pixels > self.SCROLL_PREVIEW_PIXELS:
+                return size * math.sqrt(self.SCROLL_PREVIEW_PIXELS / pixels)
+        return size
+
     def _prefetch_candidates(self):
-        """Keep visible pages at full resolution. Spend the remaining bytes on nearby pages."""
+        """Reserve space for visible pages before spending bytes on neighbors."""
         if not self._visible:
             return
-        remaining = self.PAGE_CACHE_BYTES - sum(
-            self._cache[i][1].sizeInBytes() for i in self._visible if i in self._cache
-        )
-        if remaining <= 0:
-            return
+        remaining = self.PAGE_CACHE_BYTES
+        for i in self._visible:
+            size = self._page_pixels(i)
+            remaining -= 4 * size.width() * size.height()
         first, last = min(self._visible), max(self._visible)
-        dpr = self.devicePixelRatioF()
-        for distance in (1, 2):
-            for i in (last + distance, first - distance):
-                if not 0 <= i < len(self._pages):
-                    continue
-                rect = self._screen_rect(i)
-                pixels = self._render_size(rect.width(), rect.height(), dpr)
-                # Qt PDF renders 32-bit images. Check before allocating one.
-                cost = 4 * pixels.width() * pixels.height()
-                if cost <= remaining:
-                    remaining -= cost
-                    yield i
+        offsets = (1, 2, -1, -2) if self.scrolling() else (1, -1, 2, -2)
+        for offset in offsets:
+            if remaining <= 0:
+                return
+            step = self._direction * offset
+            i = (last if step > 0 else first) + step
+            if not 0 <= i < len(self._pages):
+                continue
+            size = self._page_pixels(i)
+            cost = 4 * size.width() * size.height()
+            if cost <= remaining:
+                remaining -= cost
+                yield i
 
     def _prefetch(self):
-        if (
-            not self.isVisible()
-            or not self._visible
-            or self._sharp.isActive()
-            or self.scroll_timer.isActive()
-            or self._flick_timer.isActive()
-            or self._pan is not None
-        ):
+        # Only one job in flight. Re-evaluate the viewport after each result
+        # instead of queuing every intermediate page during a long jump.
+        if (self._pending or not self.isVisible() or not self._visible
+                or (self._sharp.isActive() and not self.scrolling())):
             return
-        for i in self._prefetch_candidates():
-            e = self._cache.get(i)
-            if e is None or e[0] != self.zoom:
-                rect = self._screen_rect(i)
-                self._render(i, rect.width(), rect.height())
-                self._prefetch_timer.start()
+        for i in (*sorted(self._visible), *self._prefetch_candidates()):
+            entry = self._cache.get(i)
+            size = self._page_pixels(i)
+            if entry and entry[1].size() == size:
+                continue
+            self._renderer.setRenderMode(QPdfPageRenderer.RenderMode.MultiThreaded)
+            request = self._renderer.requestPage(i, size)
+            self._pending = (request, self.zoom, self.devicePixelRatioF())
+            return
+
+    def _page_ready(self, i, size, image, options, request):
+        if not self._pending or request != self._pending[0]:
+            return
+        _, zoom, dpr = self._pending
+        self._pending = None
+        if not self.isVisible():
+            return
+        if (zoom == self.zoom and dpr == self.devicePixelRatioF()
+                and (i in self._visible or i in self._prefetch_candidates())):
+            if image.isNull():
                 return
+            image = self._with_signatures(i, image)
+            image.setDevicePixelRatio(dpr)
+            rect = self._screen_rect(i)
+            full = size == self._render_size(rect.width(), rect.height(), dpr)
+            self._cache[i] = (zoom if full else None, image)
+            if i in self._visible:
+                self.viewport().update(rect)
+        self._prefetch_timer.start()
 
     def _position_hud(self):
         vp = self.viewport()
@@ -761,7 +831,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         stale = abs(image.width() / image.devicePixelRatio() - rect.width()) > 1
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, stale)
         p.drawImage(rect, image)
-        pts = self.doc.pagePointSize(i)
+        pts = self._sizes[i]
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         active = self.inline_editor.op if not presenting else None
@@ -847,12 +917,21 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self.hud.set_page(active_page)
             self.pageChanged.emit(active_page)
 
+        if not self.scrolling():
+            self._fast = False
+        elif vy != self._last_y and visible:
+            self._direction = 1 if vy > self._last_y else -1
+            # Switch to previews below eight frames per page. A lower exit
+            # threshold avoids changing resolution on every uneven wheel tick.
+            step = abs(vy - self._last_y)
+            self._fast = step * (32 if self._fast else 8) > self._pages[min(visible)].height()
+        self._last_y = vy
         self._visible = visible
         neighbors = set(self._prefetch_candidates())
         for k in self._cache.keys() - visible:
-            if k not in neighbors or self._cache[k][0] != self.zoom:
+            if k not in neighbors or self._cache[k][0] not in (self.zoom, None):
                 del self._cache[k]
-        if not self._prefetch_timer.isActive():
+        if not self._pending:
             self._prefetch_timer.start()
 
     def resizeEvent(self, event):
@@ -1001,7 +1080,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
                             )
                         else:
                             img = self._cache.get(page, (None, None))[1]
-                            bg = sample_background_color(img, self.doc.pagePointSize(page), transform.mapRect(sp.bbox))
+                            bg = sample_background_color(img, self._sizes[page], transform.mapRect(sp.bbox))
                             op = TextEditOp(
                                 span_id=sp.span_id,
                                 page_index=page,
@@ -1026,7 +1105,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
                     fsize = 13.0
                     bbox = QRectF(pt.x(), pt.y() - fsize, 110.0, fsize * 1.3)
                     img = self._cache.get(page, (None, None))[1]
-                    bg = sample_background_color(img, self.doc.pagePointSize(page), transform.mapRect(bbox))
+                    bg = sample_background_color(img, self._sizes[page], transform.mapRect(bbox))
                     op = TextEditOp(
                         span_id=self.text_manager.next_new_id(page),
                         page_index=page,
@@ -1161,6 +1240,10 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self._requested_page = None
         self.scroll_timer.stop()
         self._flick_timer.stop()
+        self._momentum.stop()
+        self._fast = False
+        if self.isVisible():
+            self._prefetch_timer.start()
 
     def _scroll_position(self):
         return QPointF(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
@@ -1275,6 +1358,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         if not pixels.isNull():
             if event.phase() == Qt.ScrollPhase.ScrollMomentum:
                 self.scroll_timer.stop()
+                self._momentum.start()
                 self._apply_scroll_values(
                     horizontal.value() - pixels.x() * self.TOUCHPAD_GAIN,
                     vertical.value() - pixels.y() * self.TOUCHPAD_GAIN,

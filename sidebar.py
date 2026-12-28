@@ -192,6 +192,11 @@ class ThumbnailSidebar(QWidget):
     def _render_next_thumbnail(self):
         if not self._doc or not self.list_widget.isVisible():
             return
+        # A thumbnail can still require decoding a complete scanned page.
+        # Defer it until the main view has finished its animation.
+        if self.viewer.scrolling():
+            self._thumbnail_timer.start(80)
+            return
         view = self.list_widget
         height = view.sizeHintForRow(0)
         if height <= 0:
@@ -208,7 +213,7 @@ class ThumbnailSidebar(QWidget):
                 del self._rendered[old]
                 view.item(old).setIcon(self.placeholder)
                 view.item(old).setData(Qt.UserRole + 1, None)
-        page_sz = self._doc.pagePointSize(page_idx)
+        page_sz = self.viewer._sizes[page_idx]
         box_w, box_h = 110, 145
         scale = min(box_w / max(page_sz.width(), 1.0), box_h / max(page_sz.height(), 1.0))
         tw = max(1, int(page_sz.width() * scale))
