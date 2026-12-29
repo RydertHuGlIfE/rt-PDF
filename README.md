@@ -85,6 +85,8 @@ rt-PDF loads text on demand and renders nearby thumbnails. Each viewer budgets 6
 
 Press `T` and click a line to edit it in place. Adjust the size in half-point steps, change the color or use `Ctrl+B` for bold. Formatting applies to the whole text span. Press `Enter` to apply or `Esc` to cancel.
 
+To move existing or added text, drag the **four-way arrow** at the left of the formatting bar. Use `Alt` + an arrow key to nudge the text one PDF point at a time. You can reposition text anywhere on the same page.
+
 ![Editing a lecture title in place with controls for size, bold weight, italic and color](docs/screenshots/editing.png)
 
 Use **Add Text** to write anywhere on a page. If a font is missing, rt-PDF uses a local substitute. Check the result before saving.

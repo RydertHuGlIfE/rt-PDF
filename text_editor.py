@@ -13,7 +13,8 @@ from typing import Dict, List, Optional, Tuple
 
 from appearance import style, theme
 from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QImage, QRegion, QShortcut
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetrics, QFontMetricsF,
+                           QImage, QRegion, QShortcut, QTransform)
 from PySide6.QtWidgets import (
     QBoxLayout, QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QDoubleSpinBox, QVBoxLayout, QWidget,
@@ -451,16 +452,16 @@ class TextEditManager:
     def commit_edit(self, op: TextEditOp) -> bool:
         page_dict = self.edits.setdefault(op.page_index, {})
         prev = page_dict.get(op.span_id)
-        # A change can affect formatting alone, including on a previously edited span.
+        # Text, styling and position can each change independently.
         if prev is not None:
-            if (prev.new_text, prev.flags, prev.font_size, prev.color, prev.bold_weight) == (
-                    op.new_text, op.flags, op.font_size, op.color, op.bold_weight):
+            if (prev.new_text, prev.flags, prev.font_size, prev.color, prev.bold_weight, prev.origin) == (
+                    op.new_text, op.flags, op.font_size, op.color, op.bold_weight, op.origin):
                 return False
         elif not op.is_new:
             original = next((sp for sp in self.spans(op.page_index)
                              if sp.span_id == op.span_id), None)
-            if (original and op.new_text == original.text and op.flags == original.flags
-                    and op.font_size == original.font_size and op.color == original.color
+            if (original and op.origin == original.origin and op.new_text == original.text
+                    and op.flags == original.flags and op.font_size == original.font_size and op.color == original.color
                     and op.bold_weight == (700 if original.flags & 16 else 400)):
                 return False
         if op.is_new and prev is None and not op.new_text.strip():
@@ -606,7 +607,7 @@ class InlineTextEditor(QWidget):
         super().__init__(parent)
         self.op: Optional[TextEditOp] = None
         self._scale = 1.0
-        self._anchor_rect = QRectF()
+        self._drag = None
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         self.bar = QFrame(self)
@@ -636,12 +637,21 @@ class InlineTextEditor(QWidget):
         self.controls.setSpacing(7)
         layout.addLayout(self.controls)
 
+        leading = QHBoxLayout()
+        leading.setSpacing(6)
+        self.controls.addLayout(leading)
+        self.btn_move = self._button("Drag to move text (Alt + arrow keys to nudge)",
+                                     symbol="move", color="#cfb4ff")
+        self.btn_move.setFocusPolicy(Qt.NoFocus)
+        self.btn_move.setCursor(Qt.SizeAllCursor)
+        self.btn_move.setIconSize(QSize(21, 21))
+        leading.addWidget(self.btn_move)
         size_group = QFrame()
         size_group.setObjectName("SizeGroup")
         sizes = QHBoxLayout(size_group)
         sizes.setContentsMargins(0, 0, 0, 0)
         sizes.setSpacing(0)
-        self.controls.addWidget(size_group)
+        leading.addWidget(size_group)
         self.spin_size = QDoubleSpinBox()
         self.spin_size.setDecimals(1)
         self.spin_size.setRange(6, 120)
@@ -725,7 +735,7 @@ class InlineTextEditor(QWidget):
             control.installEventFilter(self)
         self.hide()
 
-    def _button(self, title, action, *, text="", symbol=None, color="#f3edff"):
+    def _button(self, title, action=None, *, text="", symbol=None, color="#f3edff"):
         button = QPushButton(text, self.bar)
         button.setToolTip(title)
         button.setAccessibleName(title)
@@ -734,10 +744,13 @@ class InlineTextEditor(QWidget):
         if symbol:
             set_glyph(button, symbol, color)
             button.setIconSize(QSize(18, 18))
-        button.clicked.connect(action)
+        if action is not None:
+            button.clicked.connect(action)
         return button
 
     def eventFilter(self, watched, event):
+        if self.op and watched is self.btn_move and self._handle_move(event):
+            return True
         if watched is self.edit and event.type() == QEvent.FocusOut:
             # QLineEdit clears its selection when the user clicks another control.
             cursor = self.edit.cursorPosition()
@@ -747,6 +760,13 @@ class InlineTextEditor(QWidget):
             self._edit_selection = (anchor, cursor - anchor) if anchor >= 0 else None
         if self.op and event.type() == QEvent.KeyPress:
             modifiers = event.modifiers() & ~Qt.KeypadModifier
+            if modifiers == Qt.AltModifier:
+                step = {Qt.Key_Left: QPointF(-self._scale, 0), Qt.Key_Right: QPointF(self._scale, 0),
+                        Qt.Key_Up: QPointF(0, -self._scale_y), Qt.Key_Down: QPointF(0, self._scale_y)}
+                if event.key() in step:
+                    self._move_text(self.snapshot(), step[event.key()])
+                    self._relayout_widgets()
+                    return True
             if modifiers == Qt.ShiftModifier:
                 # Qt reports either the base key or its shifted symbol, depending on layout.
                 if event.key() in (Qt.Key_Plus, Qt.Key_Equal):
@@ -763,11 +783,71 @@ class InlineTextEditor(QWidget):
             if self._edit_selection:
                 self.edit.setSelection(*self._edit_selection)
 
-    def start_edit(self, op: TextEditOp, screen_rect: QRectF, scale: float):
-        self.op = op
-        self._scale = max(0.1, scale)
-        self._anchor_rect = QRectF(screen_rect)
+    @property
+    def dragging(self):
+        return self._drag is not None
 
+    def _handle_move(self, event):
+        kind = event.type()
+        if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick) and event.button() == Qt.LeftButton:
+            self._focus_edit()
+            self.op = self.snapshot()
+            self._drag = (event.globalPosition(), self.op, self.pos())
+            self.btn_move.setDown(True)
+            # Show the actual PDF text baseline and rotation during placement.
+            self.setMask(QRegion(self.bar.geometry()))
+            self.parentWidget().update()
+            return True
+        if not self.dragging:
+            return False
+        if kind in (QEvent.MouseMove, QEvent.MouseButtonRelease):
+            start, original, pos = self._drag
+            previous = self.op.hit_bbox
+            offset = self._move_text(original, event.globalPosition() - start)
+            self.move(pos + offset.toPoint())
+            # Invalidate just the two text positions, even on a large zoomed page.
+            for box in (previous, self.op.hit_bbox):
+                rect = self._to_screen.mapRect(box).toAlignedRect()
+                self.parentWidget().update(rect.adjusted(-6, -6, 6, 6))
+            if kind == QEvent.MouseMove:
+                return True
+        if kind in (QEvent.MouseButtonRelease, QEvent.WindowDeactivate, QEvent.UngrabMouse):
+            self._end_drag()
+            self._relayout_widgets()
+            self.parentWidget().update()
+        return kind == QEvent.MouseButtonRelease
+
+    def _end_drag(self):
+        self._drag = None
+        self.btn_move.setDown(False)
+
+    def _move_text(self, start, offset):
+        # Use the press position for the whole gesture. Never move orig_bbox,
+        # which identifies the source text that must be removed when saving.
+        delta = self._to_page.map(offset) - self._to_page.map(QPointF())
+        box = start.hit_bbox
+        page = self._page_bounds
+        dx = max(page.left() - box.left(), min(delta.x(), page.right() - box.right())) if delta.x() else 0
+        dy = max(page.top() - box.top(), min(delta.y(), page.bottom() - box.bottom())) if delta.y() else 0
+        origin = start.origin + QPointF(dx, dy)
+        if origin != self.op.origin:
+            self.op = replace(start, origin=origin, hit_bbox=box.translated(dx, dy))
+            self.draftChanged.emit()
+        return self._to_screen.map(origin) - self._to_screen.map(start.origin)
+
+    def set_page_geometry(self, page_rect, page_size, rotation: QTransform):
+        self._end_drag()
+        self._scale = page_rect.width() / page_size.width()
+        self._scale_y = page_rect.height() / page_size.height()
+        self._to_screen = rotation * QTransform(self._scale, 0, 0, self._scale_y,
+                                               page_rect.x(), page_rect.y())
+        self._to_page = self._to_screen.inverted()[0]
+        self._page_bounds = self._to_page.mapRect(QRectF(page_rect))
+        self._apply_editor_font()
+        self._relayout_widgets()
+
+    def start_edit(self, op: TextEditOp, page_rect, page_size, rotation: QTransform):
+        self.op = op
         self.spin_size.blockSignals(True)
         self.spin_size.setValue(op.font_size)
         self.spin_size.blockSignals(False)
@@ -796,8 +876,7 @@ class InlineTextEditor(QWidget):
         self.edit.setText(op.new_text)
         self.edit.blockSignals(False)
 
-        self._apply_editor_font()
-        self._relayout_widgets()
+        self.set_page_geometry(page_rect, page_size, rotation)
 
         self.show()
         self.raise_()
@@ -808,19 +887,20 @@ class InlineTextEditor(QWidget):
         if not self.op:
             return
 
+        anchor = self._to_screen.mapRect(self.op.hit_bbox)
         fm = QFontMetrics(self.edit.font())
-        ed_w = max(130, int(self._anchor_rect.width()) + 32, fm.horizontalAdvance(self.edit.text()) + 28)
-        ed_h = max(24, int(self._anchor_rect.height()) + 8, fm.height() + 8)
+        ed_w = max(130, int(anchor.width()) + 32, fm.horizontalAdvance(self.edit.text()) + 28)
+        ed_h = max(24, fm.height() + 8)
 
         vp = self.parentWidget()
         vp_w = vp.width() if vp else 1000
         vp_h = vp.height() if vp else 800
 
         # Keep the arrows and actions at usable sizes in narrow split panes.
-        narrow = vp_w < 430
+        narrow = vp_w < 470
         self.btn_done.setText("" if narrow else " Done")
         self.btn_done.setFixedWidth(34 if narrow else 78)
-        self.controls.setDirection(QBoxLayout.TopToBottom if vp_w < 370 else QBoxLayout.LeftToRight)
+        self.controls.setDirection(QBoxLayout.TopToBottom if vp_w < 410 else QBoxLayout.LeftToRight)
         # The bar can still be hidden when its first geometry is calculated.
         self.action_layout.invalidate()
         self.controls.invalidate()
@@ -830,11 +910,11 @@ class InlineTextEditor(QWidget):
         gap = 6
         ed_w = min(ed_w, max(130, vp_w - 8))
 
-        edit_vx = max(4, min(int(self._anchor_rect.x()) - 4, max(4, vp_w - ed_w - 4)))
-        edit_vy = max(4, min(int(self._anchor_rect.y()) - 4, max(4, vp_h - ed_h - 4)))
+        edit_vx = max(4, min(int(anchor.x()) - 4, max(4, vp_w - ed_w - 4)))
+        edit_vy = max(4, min(int(anchor.y()) - 4, max(4, vp_h - ed_h - 4)))
 
         # Anchor the arrows to the original line so repeated clicks stay on target.
-        bar_vx = max(4, min(int(self._anchor_rect.x()) - 4, vp_w - bar_w - 4))
+        bar_vx = max(4, min(int(anchor.x()) - 4, vp_w - bar_w - 4))
         # Expand the weight control away from the line being edited.
         above = edit_vy - bar_h - gap >= 4
         self.bar.layout().setDirection(QBoxLayout.BottomToTop if above else QBoxLayout.TopToBottom)
@@ -970,6 +1050,7 @@ class InlineTextEditor(QWidget):
     def _delete_span(self):
         if not self.op:
             return
+        self._end_drag()
         self.op.new_text = ""
         op = self.op
         self.op = None
@@ -978,15 +1059,17 @@ class InlineTextEditor(QWidget):
 
     def snapshot(self):
         op = replace(self.op, new_text=self.edit.text())
-        fm = QFontMetrics(self.edit.font())
-        pt_w = max(1.0, fm.horizontalAdvance(op.new_text) / self._scale)
-        pt_h = max(op.orig_bbox.height(), op.font_size * 1.2)
-        op.hit_bbox = QRectF(op.origin.x(), op.origin.y() - op.font_size * 0.9, pt_w, pt_h)
+        # The on-screen input uses a minimum font size. Measure in PDF points
+        # so the hit area and page limits are independent of the current zoom.
+        fm = QFontMetricsF(build_edit_font(op, 100))
+        pt_w = max(1.0, fm.horizontalAdvance(op.new_text) * op.font_size / 100)
+        op.hit_bbox = QRectF(op.origin.x(), op.origin.y() - op.font_size * 0.9, pt_w, op.font_size * 1.2)
         return op
 
     def commit(self):
         if not self.op:
             return
+        self._end_drag()
         op = self.snapshot()
         self.op = None
         self.hide()
@@ -994,6 +1077,7 @@ class InlineTextEditor(QWidget):
 
     def cancel(self):
         if self.op is not None:
+            self._end_drag()
             self.op = None
             self.hide()
             self.cancelled.emit()

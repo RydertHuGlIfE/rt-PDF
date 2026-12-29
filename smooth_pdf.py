@@ -3,6 +3,7 @@ import os
 import shutil
 from tempfile import TemporaryDirectory
 from collections import deque, OrderedDict
+from dataclasses import replace
 from time import monotonic
 from bisect import bisect_left
 
@@ -835,16 +836,18 @@ class SmoothPdfViewer(QAbstractScrollArea):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         active = self.inline_editor.op if not presenting else None
-        if active and active.page_index == i and not active.is_new:
-            cover = self._text_rect(i, active.orig_bbox, rect).adjusted(-2, -1, 2, 1)
-            p.fillRect(cover, active.bg_color or QColor("white"))
-
-        for op in self.text_manager.edits.get(i, {}).values():
-            if active and active.span_id == op.span_id:
-                continue
+        edits = self.text_manager.edits.get(i, {})
+        if active and active.page_index == i:
+            edits = {**edits, active.span_id: active}
+        # Cover all source positions before drawing any replacements so a
+        # moved line can occupy the space left by another edit.
+        for op in edits.values():
             if not op.is_new:
                 cover = self._text_rect(i, op.orig_bbox, rect).adjusted(-1, -1, 1, 1)
                 p.fillRect(cover, op.bg_color or QColor("white"))
+        for op in edits.values():
+            if op is active and not self.inline_editor.dragging:
+                continue
             if op.new_text:
                 px_sz = round(op.font_size * rect.width() / max(pts.width(), 1))
                 p.setFont(build_edit_font(op, px_sz))
@@ -857,6 +860,10 @@ class SmoothPdfViewer(QAbstractScrollArea):
                 p.rotate(math.degrees(math.atan2(transform.m12(), transform.m11())))
                 p.drawText(QPointF(), op.new_text)
                 p.restore()
+            if op is active:
+                p.setPen(QPen(ink("#7850b5"), 1.5, Qt.PenStyle.DashLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(self._text_rect(i, op.hit_bbox, rect).adjusted(-2, -2, 2, 2), 3, 3)
 
         if self.dark_pages:
             # Invert only the display. Background sampling still uses the original image.
@@ -956,6 +963,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
             self._relayout()
         if initial_page is not None:
             self.scroll_to_page(initial_page, animate=False)
+        if self.inline_editor.op:
+            i = self.inline_editor.op.page_index
+            self.inline_editor.set_page_geometry(self._screen_rect(i), self._sizes[i], self.page_text(i).transform)
         self._position_hud()
 
     def _select_unit(self, pos, paragraph=False):
@@ -1064,24 +1074,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
                     if found:
                         sp, existing_op = found
                         if existing_op:
-                            op = TextEditOp(
-                                span_id=existing_op.span_id,
-                                page_index=page,
-                                orig_bbox=existing_op.orig_bbox,
-                                hit_bbox=existing_op.hit_bbox,
-                                origin=existing_op.origin,
-                                orig_text=existing_op.orig_text,
-                                new_text=existing_op.new_text,
-                                font_name=existing_op.font_name,
-                                embedded_face=existing_op.embedded_face,
-                                original_flags=existing_op.original_flags,
-                                bold_weight=existing_op.bold_weight,
-                                font_size=existing_op.font_size,
-                                flags=existing_op.flags,
-                                color=QColor(existing_op.color),
-                                bg_color=existing_op.bg_color,
-                                is_new=existing_op.is_new,
-                            )
+                            op = replace(existing_op)
                         else:
                             img = self._cache.get(page, (None, None))[1]
                             bg = sample_background_color(img, self._sizes[page], transform.mapRect(sp.bbox))
@@ -1102,8 +1095,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
                                 bg_color=bg,
                                 is_new=False,
                             )
-                        sr = self._text_rect(page, sp.bbox)
-                        self.inline_editor.start_edit(op, sr, self.zoom * self._dpi_scale())
+                        self._hover_span = None
+                        self.inline_editor.start_edit(op, self._screen_rect(page), self._sizes[page], transform)
                         self.viewport().update()
                 elif self.current_tool == ToolType.TEXT_ADD:
                     fsize = 13.0
@@ -1125,8 +1118,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
                         bg_color=bg,
                         is_new=True,
                     )
-                    sr = self._text_rect(page, bbox)
-                    self.inline_editor.start_edit(op, sr, self.zoom * self._dpi_scale())
+                    self.inline_editor.start_edit(op, self._screen_rect(page), self._sizes[page], transform)
                 elif self.current_tool == ToolType.ERASER:
                     if self.ann_manager.erase_at(page, pt):
                         self._undo_sources.append("ann")
