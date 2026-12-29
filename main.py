@@ -18,7 +18,7 @@ from homepage import HomePage, FilenameLabel
 from toolkit import ToolPage, TOOLS
 from smooth_pdf import SmoothPdfViewer
 from presentation import Presentation
-from workspace import Workspace
+from workspace import Workspace, last_page, remember_page
 from organizer import Organizer
 from recovery import Draft, restore
 from annotation import ToolType
@@ -927,6 +927,8 @@ class PDFReader(QMainWindow):
                     return
             if hasattr(widget, "draft") and not widget.draft.discard():
                 return
+            if remember:
+                remember_page(widget.viewer.current_pdf_path, widget.viewer.current_page)
             if widget in self._focus_pages:
                 self._leave_focus_mode()
             self.recent_views.remove(widget)
@@ -987,6 +989,9 @@ class PDFReader(QMainWindow):
         self._insert(page, os.path.basename(path), idx)
         if isinstance(old, HomePage):
             self.close_tab(self.pages.indexOf(old), remember=False)
+        index = last_page(path, page.viewer.doc.pageCount())
+        if index:
+            page.viewer.scroll_to_page(index, animate=False)
         self._document_title(page, False)
         self._remember_files([path])
         return page
@@ -1080,7 +1085,10 @@ class PDFReader(QMainWindow):
                 return
             if not path.lower().endswith(".pdf"):
                 path += ".pdf"
+        original = page.viewer.current_pdf_path
         if page.viewer.save_document(path):
+            if path != original:
+                remember_page(original, page.viewer.current_page)
             page.sidebar.load_document(page.viewer.doc)
             self._document_title(page, False)
             self._remember_files([path])
@@ -1133,6 +1141,11 @@ class PDFReader(QMainWindow):
             event.ignore()
             return
         super().closeEvent(event)
+        if event.isAccepted() and theme["resume"]:
+            # When a PDF is open twice, the most recently focused tab wins.
+            for page in reversed(self.recent_views):
+                remember_page(page.viewer.current_pdf_path, page.viewer.current_page)
+            QSettings("rt-PDF", "rt-PDF").sync()
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():

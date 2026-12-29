@@ -1,6 +1,39 @@
-"""Tab content with an optional second visible document."""
-from PySide6.QtCore import Qt, Signal, QTimer
+"""Document reading positions and tab content with an optional second pane."""
+from hashlib import sha256
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal, QSettings, QTimer
 from PySide6.QtWidgets import QApplication, QSplitter
+
+from appearance import theme
+
+
+def _position_key(path):
+    # Use the resolved path so symlinks share a position and namesakes do not.
+    resolved = str(Path(path).resolve()).encode("utf-8", "surrogateescape")
+    return "lastPage/" + sha256(resolved).hexdigest()
+
+
+def remember_page(path, index):
+    if not theme["resume"]:
+        return
+    settings = QSettings("rt-PDF", "rt-PDF")
+    key = _position_key(path)
+    if index > 0:
+        settings.setValue(key, index)
+    else:
+        settings.remove(key)
+
+
+def last_page(path, count):
+    if not theme["resume"]:
+        return 0
+    settings = QSettings("rt-PDF", "rt-PDF")
+    try:
+        index = settings.value(_position_key(path), 0, type=int)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return max(0, min(index, count - 1))
 
 
 class Workspace(QSplitter):

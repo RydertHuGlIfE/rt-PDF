@@ -58,6 +58,31 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(icon.getbbox(), (0, 64, 256, 192))
             self.assertEqual(icon.getpixel((128, 128)), (255, 0, 0, 255))
 
+    def test_launcher_refreshes_only_when_logo_changes(self):
+        icons = self.data / "icons/hicolor/256x256/apps"
+        desktop = self.data / "applications/rt-pdf.desktop"
+
+        def install():
+            self.command("./install.sh", "--no-path", "--use-python", sys.executable)
+            name = re.search(r"^Icon=(.+)$", desktop.read_text(), re.MULTILINE).group(1)
+            icon = icons / (name + ".png")
+            self.assertEqual(icon.read_bytes(), (self.data / "rt-pdf/app/logo.png").read_bytes())
+            self.assertEqual(icon.read_bytes(), (icons / "rt-pdf.png").read_bytes())
+            return icon
+
+        first = install()
+        self.assertEqual(install(), first)
+        unrelated = icons / "rt-pdf-logo-custom.png"
+        unrelated.symlink_to("rt-pdf.png")
+        Image.new("RGBA", (256, 256), "orange").save(self.src / "logo.png")
+        updated = install()
+        self.assertNotEqual(first, updated)
+        self.assertFalse(first.is_symlink())
+        self.assertTrue(unrelated.is_symlink())
+        with Image.open(updated) as icon:
+            self.assertEqual(icon.getpixel((128, 128)), (255, 165, 0, 255))
+        self.assertEqual(install(), updated)
+
     def test_build_extract_and_install(self):
         private_files = (".env", "private.pdf", "debug.py", "docs/screenshots/private.png")
         for name in private_files:

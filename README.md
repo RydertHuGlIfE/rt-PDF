@@ -170,6 +170,8 @@ Check the proposed filename and destination before saving. Batches default to a 
 
 Open **Settings** with `Ctrl+,` or the gear at the top right. Choose an accent color and icon style, adjust transparency or turn off animations. In **Layout**, move or hide the zoom controls and choose what opens in a new tab.
 
+Turn on **Settings → Layout → Remember last page** to reopen each PDF where you left off. This is off by default. Closing a tab or quitting rt-PDF saves the page number locally for that file path.
+
 ![Settings on Home with a teal accent, surface colors, page background and transparency controls](docs/screenshots/settings.png)
 
 ## Keyboard shortcuts

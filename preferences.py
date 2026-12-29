@@ -281,6 +281,9 @@ class SettingsPanel(QFrame):
     def _layout(self):
         page = self._page()
         self._section(page, "Page and zoom controls", "controls")
+        self._switch(page, "resume", "Remember last page")
+        page.addWidget(self._label("Reopen each PDF where you left off.", "Caption"))
+        self._rule(page)
         self._section(page, "Open new tabs on", "home")
         page.addWidget(self._label("Auto opens Tools when your recent list is empty.", "Caption"))
         self._rule(page)

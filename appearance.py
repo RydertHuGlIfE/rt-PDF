@@ -20,6 +20,7 @@ OPTIONS = {
     "motion": ("Expressive", "Quick", "Off"),
     "canvas": ("Theme", "Gray", "Black"),
     "controls": ("Bottom", "Top", "Hidden"),
+    "resume": (False, True),
     "home": ("Auto", "Recent", "Tools"),
     "window": range(41),
     "floating": range(36),

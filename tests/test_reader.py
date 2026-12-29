@@ -885,6 +885,71 @@ os._exit(0)
         self.assertFalse(self.w.isFullScreen())
         self.assertTrue(self.w.tab_strip.isVisible() and other.header.isVisible())
 
+    def test_remember_last_page_after_restart(self):
+        self.addCleanup(theme.reset)
+        self.w.btn_settings.click()
+        panel = self.w.settings_panel
+        panel.tabs.button(2).click()
+        self.assertFalse(panel.switches["resume"].isChecked())
+        panel.switches["resume"].click()
+        panel.dismiss()
+        self.v.scroll_to_page(2, animate=False)
+        with pymupdf.open() as doc:
+            for i in range(65):
+                doc.new_page(width=480 if i % 2 else 620, height=715 if i % 3 else 480)
+            doc.save(self.other)
+        page = self.w.open_document(str(self.other))
+        self.wait()
+        page.viewer.scroll_to_page(49, animate=False)
+        self.wait()
+        self.assertTrue(self.w.close())
+
+        # Simulate opening a file directly at startup, before the first resize.
+        subprocess.run([sys.executable, "-c", """
+import sys
+from PySide6.QtCore import QSettings
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+from main import PDFReader, setup
+app = QApplication([])
+QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, sys.argv[1])
+setup(app)
+window = PDFReader(start_home=False)
+window.show()
+page = window.open_document(sys.argv[2])
+assert page.viewer.current_page == 49
+QTest.qWait(100)
+assert page.viewer.hud.spin_page.value() == 50
+assert page.sidebar.list_widget.currentRow() == 49
+assert window.open_document(sys.argv[3]).viewer.current_page == 2
+window.close()
+""", str(self.root), str(self.other), str(self.path)], check=True, timeout=10)
+
+    def test_remember_last_page_tab_close_and_shortened_file(self):
+        self.addCleanup(theme.reset)
+        self.v.scroll_to_page(3, animate=False)
+        self.w.close_tab(self.w.pages.indexOf(self.page))
+        theme.change(resume=True)
+        page = self.w.open_document(str(self.path))
+        self.assertEqual(page.viewer.current_page, 0)
+        page.viewer.scroll_to_page(3, animate=False)
+        self.w.close_tab(self.w.pages.indexOf(page))
+        self.wait()
+
+        copy = self.root / "other" / self.path.name
+        copy.parent.mkdir()
+        copy.write_bytes(self.path.read_bytes())
+        self.assertEqual(self.w.open_document(str(copy)).viewer.current_page, 0)
+        with pymupdf.open() as doc:
+            doc.new_page()
+            doc.new_page()
+            doc.save(self.path)
+        page = self.w.open_document(str(self.path))
+        self.assertEqual(page.viewer.current_page, 1)
+        page.viewer.scroll_to_page(0, animate=False)
+        self.w.close_tab(self.w.pages.indexOf(page))
+        self.assertEqual(self.w.open_document(str(self.path)).viewer.current_page, 0)
+
     def test_split_focus_shortcuts_close_and_reopen(self):
         self.page.btn_dark.click()
         self.v.scroll_to_page(3)

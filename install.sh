@@ -125,11 +125,15 @@ stage=$(mktemp -d "$base/.install.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 for file in "${files[@]}"; do install -D -m 644 "$root/$file" "$stage/$file"; done
 RT_PDF_PYTHON="$python" bash "$root/logo.sh" "$stage/logo.png"
+# Launchers can keep an icon cached by name across reinstalls. Only change
+# the name when the rendered artwork changes, keeping the desktop ID stable.
+digest=$(sha256sum < "$stage/logo.png")
+icon_name="rt-pdf-logo-${digest:0:16}"
 {
     echo '#!/usr/bin/env bash'
     printf 'exec %q %q "$@"\n' "$python" "$base/app/main.py"
 } > "$stage/rt-pdf"
-"$python" - "$stage/rt-pdf.desktop" "$bin/rt-pdf" <<'PY'
+"$python" - "$stage/rt-pdf.desktop" "$bin/rt-pdf" "$icon_name" <<'PY'
 import sys
 from pathlib import Path
 
@@ -143,7 +147,7 @@ Type=Application
 Name=rt-PDF
 Comment=Read, study and annotate PDF documents
 Exec="{command}" %f
-Icon=rt-pdf
+Icon={sys.argv[3]}
 Terminal=false
 Categories=Office;Viewer;
 MimeType=application/pdf;
@@ -154,8 +158,20 @@ install -d "$base/app"
 for file in "${files[@]}" logo.png; do install -D -m 644 "$stage/$file" "$base/app/$file"; done
 "$python" -m compileall -q "$base/app"
 install -m 644 "$stage/logo.png" "$icons/rt-pdf.png"
+ln -sfn rt-pdf.png "$icons/$icon_name.png"
 install -m 755 "$stage/rt-pdf" "$bin/rt-pdf"
 install -m 644 "$stage/rt-pdf.desktop" "$desktop"
+# Retire only aliases created by this installer. Keep rt-pdf.png for docks.
+for link in "$icons"/rt-pdf-logo-*.png; do
+    if [[ -L "$link" && "${link##*/}" =~ ^rt-pdf-logo-[0-9a-f]{16}\.png$ &&
+          "$link" != "$icons/$icon_name.png" && $(readlink -- "$link") == rt-pdf.png ]]; then
+        unlink "$link"
+    fi
+done
+touch "$data/icons/hicolor"
+if [[ -f "$data/icons/hicolor/icon-theme.cache" ]] && command -v gtk-update-icon-cache >/dev/null; then
+    gtk-update-icon-cache -f -t "$data/icons/hicolor" || true
+fi
 if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$data/applications" || true
 fi

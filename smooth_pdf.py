@@ -936,13 +936,15 @@ class SmoothPdfViewer(QAbstractScrollArea):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # Startup can lay out the PDF at a temporary width before its first paint.
+        initial_page = None if self._visible or self.scroll_timer.isActive() else self._requested_page
         # Height changes (e.g. hiding the header) leave every page rect intact.
         if self._pages and (not self.fit_mode or event.size().width() == event.oldSize().width()):
             self._update_scrollbars()
         elif self.fit_mode:
             # Keep the reading position when a sidebar or the tool rail changes width.
             page = self._current_page_idx
-            if 0 <= page < len(self._pages):
+            if initial_page is None and 0 <= page < len(self._pages):
                 old = self._pages[page]
                 offset = (self.verticalScrollBar().value() - old.y() + self.GAP) / max(old.height(), 1)
                 self._apply_fit()
@@ -952,6 +954,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
                 self._apply_fit()
         else:
             self._relayout()
+        if initial_page is not None:
+            self.scroll_to_page(initial_page, animate=False)
         self._position_hud()
 
     def _select_unit(self, pos, paragraph=False):
