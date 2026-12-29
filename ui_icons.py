@@ -132,14 +132,29 @@ def brand_icon():
             custom = QIcon(str(path))
             if not custom.pixmap(42, 42).isNull():
                 return custom
-    return _svg_icon(theme.sheet("""
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-          <path fill="#9365da" d="M2 9 24 2 33 31 11 38z"/>
-          <path fill="#d6baff" d="M11 3h16l10 10v23H11z"/>
-          <path fill="#fff0fc" d="M27 3v10h10z"/>
-          <path fill="#552993" d="M16 17h16v3H16zm0 6h11v3H16z"/>
+    return _svg_icon("""
+        <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+          <defs>
+            <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#35155e"/>
+              <stop offset="1" stop-color="#21083f"/>
+            </linearGradient>
+            <linearGradient id="paper" x1="0" y1="0" x2="0.9" y2="1">
+              <stop offset="0" stop-color="#e0caff"/>
+              <stop offset="1" stop-color="#b98af4"/>
+            </linearGradient>
+            <linearGradient id="fold" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#f0e5ff"/>
+              <stop offset="1" stop-color="#cdaafa"/>
+            </linearGradient>
+          </defs>
+          <rect x="40" y="40" width="944" height="944" rx="190" fill="url(#bg)"/>
+          <path d="M330 300 Q330 265 365 255 L630 190 Q658 183 680 204 L785 309 Q806 330 806 358 L806 520 Q806 554 773 563 L600 610 L600 478 L330 542 Z" fill="url(#paper)"/>
+          <path d="M630 190 Q657 183 680 204 L785 309 Q806 330 806 358 L694 358 Q630 358 630 294 Z" fill="url(#fold)"/>
+          <path d="M330 542 L566 486 L566 618 L566 704 Q566 737 534 746 L300 810 Q260 821 260 780 L260 562 Q260 535 286 526 Z" fill="url(#paper)"/>
+          <path d="M330 542 L600 478 L600 610 L566 618 L566 486 L330 550 Z" fill="#2b0d50"/>
         </svg>
-    """), size=256)
+    """, size=256)
 
 
 def _svg_icon(data, size=96):
