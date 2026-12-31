@@ -1,11 +1,13 @@
 """Private, atomic edit journals. Only replay against the original file version."""
 import json
+import sys
 from dataclasses import fields, replace
 from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import (
-    QFileDevice, QIODevice, QLockFile, QObject, QPointF, QRectF, QSaveFile, QSettings, QTimer,
+    QFileDevice, QIODevice, QLockFile, QObject, QPointF, QRectF, QSaveFile, QSettings,
+    QStandardPaths, QTimer,
 )
 from PySide6.QtGui import QColor
 
@@ -14,6 +16,9 @@ from rt_pdf.editing.text_editor import TextEditOp
 
 
 def directory():
+    if sys.platform == "win32":
+        # Native QSettings points to the registry on Windows.
+        return Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)) / "recovery"
     return Path(QSettings("rt-PDF", "rt-PDF").fileName()).parent / "recovery"
 
 

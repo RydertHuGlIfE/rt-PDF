@@ -2,16 +2,9 @@
 # Per-user installation on Linux. Run from a checkout or an unpacked release.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")" && pwd -P)
-# The release script uses the same allowlist. Never package a venv or personal PDFs.
-files=(
-    main.py LICENSE README.md requirements.txt
-    rt_pdf/{__init__,__main__,app,paths}.py
-    rt_pdf/editing/{__init__,annotations,recovery,signing,text_editor}.py
-    rt_pdf/printing/{__init__,dialog,layout}.py
-    rt_pdf/reader/{__init__,audio,controls,page,presentation,reading,sidebar,study,viewer}.py
-    rt_pdf/tools/{__init__,compression,operations,organizer,panel,split,worker}.py
-    rt_pdf/ui/{__init__,appearance,file_picker,home,icons,material,preferences,widgets,workspace}.py
-)
+# Both installers and the release archive share the same module allowlist.
+mapfile -t modules < "$root/packaging/modules.txt"
+files=(main.py LICENSE README.md requirements.txt packaging/modules.txt "${modules[@]}")
 # Preserve the README's relative links without bundling other local files.
 for asset in docs/nav/{install,study,split,edit,tools,shortcuts}.svg \
              docs/screenshots/{reader,split-view,editing,radial,wheel,tools,organize,lecture-sheets,settings}.png; do

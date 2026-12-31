@@ -942,7 +942,12 @@ class ToolPage(QStackedWidget):
         process.errorOccurred.connect(self._process_error)
         # The launcher may have been started from any directory.
         process.setWorkingDirectory(str(ROOT))
-        process.start(sys.executable, ["-m", "rt_pdf.tools.worker"])
+        # The Windows GUI launcher always starts the reader. Use its console
+        # interpreter here so the worker can exchange JSON over the Qt pipes.
+        python = Path(sys.executable)
+        if sys.platform == "win32" and python.name.lower() in ("rt-pdf.exe", "pythonw.exe"):
+            python = python.with_name("python.exe")
+        process.start(str(python), ["-B", "-m", "rt_pdf.tools.worker"])
         process.write(json.dumps(job).encode())
         process.closeWriteChannel()
 

@@ -6,10 +6,11 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, Signal
+from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, QStandardPaths, Signal
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetrics, QFontMetricsF,
                            QImage, QRegion, QShortcut, QTransform)
 from PySide6.QtWidgets import (
@@ -117,7 +118,26 @@ def _pick_installed_qt_family(clean: str, candidates: List[str]) -> str:
     return ""
 
 
-def resolve_linux_font(pdf_font_name: str, flags: int) -> Tuple[Optional[str], str, str]:
+def _windows_font(family, bold, italic):
+    # Qt provides the display family. PDF export also needs the actual font file.
+    families = {
+        "Arial": ("arial", "arialbd", "ariali", "arialbi"),
+        "Times New Roman": ("times", "timesbd", "timesi", "timesbi"),
+        "Courier New": ("cour", "courbd", "couri", "courbi"),
+        "Calibri": ("calibri", "calibrib", "calibrii", "calibriz"),
+        "Consolas": ("consola", "consolab", "consolai", "consolaz"),
+        "Segoe UI": ("segoeui", "segoeuib", "segoeuii", "segoeuiz"),
+    }
+    if family in families:
+        filename = families[family][int(bold) + 2 * int(italic)] + ".ttf"
+        for folder in QStandardPaths.standardLocations(QStandardPaths.FontsLocation):
+            path = os.path.join(folder, filename)
+            if os.path.isfile(path):
+                return path
+    return None
+
+
+def resolve_font(pdf_font_name: str, flags: int) -> Tuple[Optional[str], str, str]:
     """
     Returns (system_ttf_path_or_None, base14_fallback, qt_family_name).
     Honors `flags` strictly for bold/italic and never pollutes QFontDatabase with
@@ -161,7 +181,9 @@ def resolve_linux_font(pdf_font_name: str, flags: int) -> Tuple[Optional[str], s
     ttf_path = _find_local_font_file(clean, is_bold, is_italic)
     qt_family = _pick_installed_qt_family(clean, qt_candidates)
 
-    if not ttf_path:
+    if not ttf_path and sys.platform == "win32":
+        ttf_path = _windows_font(qt_family, is_bold, is_italic)
+    elif not ttf_path:
         query_family = f"{clean},{fallback_chain}" if clean and len(clean) > 2 else fallback_chain
         pattern = f"{query_family}:weight={'bold' if is_bold else 'regular'}:slant={'italic' if is_italic else 'roman'}"
         try:
@@ -196,7 +218,7 @@ def build_qt_font(
     pixel_size: int,
     bold_weight: Optional[int] = None,
 ) -> QFont:
-    _, _, qt_family = resolve_linux_font(pdf_font_name, flags)
+    _, _, qt_family = resolve_font(pdf_font_name, flags)
     f = QFont(qt_family)
     f.setPixelSize(max(6, pixel_size))
     f.setItalic(bool(flags & 2))
@@ -312,13 +334,17 @@ class TextEditManager:
         self.rotations.clear()
 
     def load_from_pdf(self, path: str):
-        import pymupdf
-
-        self.close()
         self.edits.clear()
         self.undo_stack.clear()
         self.redo_stack.clear()
         self._new_counter = 0
+        self.reopen_source(path)
+
+    def reopen_source(self, path: str):
+        """Reacquire the source without discarding a pending edit or undo history."""
+        import pymupdf
+
+        self.close()
         try:
             pymupdf.TOOLS.set_small_glyph_heights(True)
             self._source = pymupdf.open(path)
@@ -543,7 +569,7 @@ class TextEditManager:
                 ):
                     font_ref = standard
                 else:
-                    ttf_path, base14, _ = resolve_linux_font(op.fallback_font_name(), op.flags)
+                    ttf_path, base14, _ = resolve_font(op.fallback_font_name(), op.flags)
                     if ttf_path:
                         if ttf_path not in installed_fonts:
                             sym = next(name for name in font_names if name not in used_names)

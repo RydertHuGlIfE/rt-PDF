@@ -1,0 +1,57 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version number (for example 0.6.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build Windows x64 installer
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ./installer_windows.sh "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rt-PDF-Windows-x64
+          path: |
+            dist/rt-PDF-Setup.exe
+            dist/rt-PDF-Setup.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: rt-PDF-Windows-x64
+          path: dist
+      - name: Install, open a PDF, save edits, convert an image and uninstall
+        shell: pwsh
+        run: |
+          $installer = '.\dist\rt-PDF-Setup.exe'
+          $expected = (Get-Content "$installer.sha256").Split(' ')[0]
+          if ((Get-FileHash $installer).Hash -ne $expected) { throw "Checksum mismatch" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\rt-PDF'
+          $setup = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "Setup failed" }
+          & "$dir\app\python.exe" -B -u .\packaging\windows\smoke.py
+          if ($LASTEXITCODE -ne 0) { throw "Windows smoke test failed" }
+          $remove = Start-Process -FilePath "$dir\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
+          if ($remove.ExitCode -ne 0 -or (Test-Path "$dir\app\rt-PDF.exe")) { throw "Uninstall failed" }

@@ -1,12 +1,13 @@
 <h1 align="center">rt-PDF</h1>
 
 <p align="center">
-  <strong>An offline PDF reader and editor for Linux</strong><br>
+  <strong>An offline PDF reader and editor for Linux and Windows</strong><br>
   Compare papers side by side, turn highlights into revision notes and print slides with room to write.
 </p>
 
 <p align="center">
   <a href="#install-on-linux"><img alt="Linux beta" src="https://img.shields.io/badge/Linux-beta-cfb4ff?logo=linux&amp;logoColor=white&amp;labelColor=302a3c"></a>
+  <a href="#install-on-windows"><img alt="Windows x64 preview" src="https://img.shields.io/badge/Windows_x64-preview-cfb4ff?labelColor=302a3c"></a>
   <a href="https://github.com/RydertHuGlIfE/rt-PDF/releases"><img alt="Total GitHub release downloads" src="https://img.shields.io/github/downloads/RydertHuGlIfE/rt-PDF/total.svg?labelColor=302a3c&amp;color=cfb4ff"></a>
   <a href="LICENSE"><img alt="GNU General Public License v3.0" src="https://img.shields.io/badge/license-GPLv3-cfb4ff?labelColor=302a3c"></a>
 </p>
@@ -220,9 +221,31 @@ Start the reader with `python3 main.py` or `python3 -m rt_pdf` from the reposito
 | `assets/logo/` | App icons and artwork |
 | `examples/` | Sample PDF with embedded audio |
 | `tests/` | Reader, tools and Linux packaging tests |
+| `packaging/windows/` | Windows launcher, setup wizard, build dependencies and smoke test |
 | `docs/` | README screenshots and navigation graphics |
 
-The installer and release archive share the file list in `install.sh`. Add new application modules there so they ship with the reader. Run `./release.sh v1.2.3` to build a versioned archive and checksum in `dist/`.
+Both installers use [packaging/modules.txt](packaging/modules.txt). Add new application modules there so they ship with the reader. Run `./release.sh v1.2.3` to build a Linux archive and checksum in `dist/`.
+
+</details>
+
+## Install on Windows
+
+**[Download rt-PDF-Setup.exe](https://github.com/RydertHuGlIfE/rt-PDF/releases/latest/download/rt-PDF-Setup.exe)** for Windows 10 and 11 on x64. Run the installer and follow the wizard. It bundles Python and Qt, installs for your account and adds a Start menu entry. The desktop shortcut is optional. You can use **Open with → rt-PDF** without changing your default PDF reader.
+
+Close rt-PDF before running a newer installer. To remove it, use **Settings → Apps**. The Windows preview is unsigned, so Windows may show an unknown publisher warning.
+
+<details>
+<summary>Build the Windows installer on Linux</summary>
+
+From a repository checkout, use Python 3.10+, [uv](https://docs.astral.sh/uv/) and NSIS 3 (`makensis`). On x64 Linux with `bsdtar`, the script can fetch NSIS automatically. The first build needs internet access. The finished installer works offline.
+
+```bash
+./installer_windows.sh
+```
+
+The script writes `dist/rt-PDF-Setup.exe` and verifies `dist/rt-PDF-Setup.exe.sha256`. To set the version shown in Windows, run `./installer_windows.sh 0.6.2` with your version number.
+
+To build on GitHub, open **Actions → Windows installer → Run workflow** and enter the version. After the Windows test passes, download **rt-PDF-Windows-x64** from the run's artifacts. The workflow leaves publishing up to you.
 
 </details>
 

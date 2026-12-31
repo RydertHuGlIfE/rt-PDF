@@ -1,6 +1,7 @@
 import math
 import os
 import shutil
+import sys
 from tempfile import TemporaryDirectory
 from collections import deque, OrderedDict
 from dataclasses import replace
@@ -8,7 +9,7 @@ from time import monotonic
 from bisect import bisect_left
 
 from PySide6.QtCore import (
-    Qt, QEvent, QTimer, QSize, QRect, QRectF, QPointF, QElapsedTimer, Signal
+    Qt, QEvent, QFile, QIODevice, QTimer, QSize, QRect, QRectF, QPointF, QElapsedTimer, Signal
 )
 from PySide6.QtGui import QPainter, QColor, QPen, QImage
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication
@@ -53,6 +54,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         # destroying the PDF it reads, even when the tab closes mid-render.
         self._renderer = QPdfPageRenderer(self)
         self.doc = QPdfDocument(self)
+        self._pdf_file = QFile(self) if sys.platform == "win32" else None
         self._renderer.pageRendered.connect(self._page_ready)
         self._pending = None
         self._direction = 1
@@ -161,6 +163,19 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.verticalScrollBar().valueChanged.connect(self._on_scrolled)
         self.horizontalScrollBar().valueChanged.connect(self._on_scrolled)
 
+    def _open_document(self, path):
+        if self._pdf_file is None:
+            return self.doc.load(path) == QPdfDocument.Error.None_
+        # QPdfDocument.close() can retain its own Windows file handle.
+        # Supply the device ourselves so it can be released before replacement.
+        self.doc.close()
+        self._pdf_file.close()
+        self._pdf_file.setFileName(path)
+        if not self._pdf_file.open(QIODevice.ReadOnly):
+            return False
+        self.doc.load(self._pdf_file)
+        return self.doc.status() == QPdfDocument.Status.Ready
+
     def load(self, path: str) -> bool:
         self.stop_scrolling()
         self._end_pan()
@@ -173,8 +188,7 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self._visible.clear()
         self._requested_page = None
         self.inline_editor.cancel()
-        err = self.doc.load(path)
-        if err != QPdfDocument.Error.None_:
+        if not self._open_document(path):
             return False
         self.current_pdf_path = path
         self._renderer.setDocument(self.doc)
@@ -232,6 +246,9 @@ class SmoothPdfViewer(QAbstractScrollArea):
                     return self.reload_preserving_view(output_path)
             except OSError:
                 return False
+        if self._pdf_file is not None and os.path.normcase(os.path.abspath(output_path)) == os.path.normcase(
+                os.path.abspath(self.current_pdf_path)):
+            return self._save_in_place_windows(output_path)
         ok = self.ann_manager.save_to_pdf(
             self.current_pdf_path,
             output_path,
@@ -240,6 +257,30 @@ class SmoothPdfViewer(QAbstractScrollArea):
         if ok:
             self.reload_preserving_view(output_path)
         return ok
+
+    def _save_in_place_windows(self, path):
+        # Both Qt PDF and PyMuPDF hold Windows file handles that block replacement.
+        # Write everything first so a failed export leaves the live view untouched.
+        try:
+            with TemporaryDirectory(dir=os.path.dirname(os.path.abspath(path))) as folder:
+                staged = os.path.join(folder, "edited.pdf")
+                if not self.ann_manager.save_to_pdf(path, staged, text_manager=self.text_manager):
+                    return False
+                self._pending = None
+                self._renderer.setDocument(None)
+                self.doc.close()
+                self._pdf_file.close()
+                self.text_manager.close()
+                try:
+                    os.replace(staged, path)
+                except OSError:
+                    self._open_document(path)
+                    self._renderer.setDocument(self.doc)
+                    self.text_manager.reopen_source(path)
+                    return False
+        except OSError:
+            return False
+        return self.reload_preserving_view(path)
 
     def set_dark_pages(self, enabled):
         self.dark_pages = enabled

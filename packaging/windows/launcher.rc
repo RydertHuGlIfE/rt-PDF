@@ -1,0 +1,23 @@
+1 ICON "logo.ico"
+1 VERSIONINFO
+ FILEVERSION APP_FILE_VERSION
+ PRODUCTVERSION APP_FILE_VERSION
+ FILEOS 0x40004
+ FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "rt-PDF"
+            VALUE "FileVersion", APP_VERSION
+            VALUE "OriginalFilename", "rt-PDF.exe"
+            VALUE "ProductName", "rt-PDF"
+            VALUE "ProductVersion", APP_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
