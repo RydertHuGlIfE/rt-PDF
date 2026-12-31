@@ -192,6 +192,39 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(tabs.width(), collapsed)
         self.assertTrue(first.title_label.isHidden())
 
+    def test_tab_close_buttons_keep_their_inset_and_target_after_switching_layout(self):
+        window = self.window
+        window.vertical_action.setChecked(False)
+        bar = window.tabbar
+        first = window.pages.currentWidget()
+        window.open_tool("split")
+        last = window.new_tab()
+        self.app.processEvents()
+
+        def row(index):
+            return window.vertical_tabs.itemWidget(window.vertical_tabs.item(index))
+
+        for index in range(bar.count()):
+            rect = bar.tabRect(index)
+            button = row(index).horizontal_close
+            center = button.mapTo(bar, button.rect().center())
+            self.assertEqual(center.y(), rect.center().y())
+            self.assertEqual(button.focusPolicy(), Qt.NoFocus)
+            self.assertEqual(row(index).close_button.focusPolicy(), Qt.NoFocus)
+            self.assertGreaterEqual(rect.right() - center.x() - button.width() // 2, 8)
+            self.assertGreaterEqual(button.width(), 26)
+            self.assertIs(bar.childAt(center), button)
+
+        QTest.mouseClick(row(1).horizontal_close, Qt.LeftButton)
+        self.assertEqual(bar.count(), 2)
+        self.assertIs(window.pages.currentWidget(), last)
+        window.vertical_action.setChecked(True)
+        window.expand_tabs_button.click()
+        self.app.processEvents()
+        QTest.mouseClick(row(1).close_button, Qt.LeftButton)
+        self.assertIs(window.pages.currentWidget(), first)
+        self.assertEqual(bar.count(), 1)
+
     def test_recent_files_fit_after_window_shrinks(self):
         home = self.window.pages.currentWidget()
         old_files = home.settings.value("recentFiles", [], type=list)

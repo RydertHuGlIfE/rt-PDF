@@ -6,7 +6,7 @@ import sys
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QApplication, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QSpinBox, QStyle, QStyledItemDelegate, QTabBar, QToolButton,
     QVBoxLayout, QWidget,
 )
@@ -21,7 +21,8 @@ from rt_pdf.ui.appearance import style, theme
 from rt_pdf.ui.file_picker import PdfPicker
 from rt_pdf.ui.home import HomePage
 from rt_pdf.ui.icons import brand_icon, icon, set_glyph
-from rt_pdf.ui.material import WINDOW, ShapeButton, WindowOpacityLayer, setup
+from rt_pdf.ui.material import MUTED, ON_PRIMARY, WINDOW, ShapeButton, WindowOpacityLayer, setup
+from rt_pdf.ui.widgets import FilenameLabel
 from rt_pdf.ui.workspace import Workspace, last_page, remember_page
 
 
@@ -32,7 +33,8 @@ class VerticalTabDelegate(QStyledItemDelegate):
         super().paint(painter, option, index)
         rect = option.rect
         x = (rect.width() - 20) // 2 if rect.width() < 60 else 10
-        icon(index.data(Qt.UserRole)).paint(
+        color = ON_PRIMARY if option.state & QStyle.State_Selected else MUTED
+        icon(index.data(Qt.UserRole), color).paint(
             painter, rect.x() + x, rect.y() + (rect.height() - 20) // 2, 20, 20
         )
 
@@ -70,19 +72,20 @@ class PDFReader(QMainWindow):
         strip.setContentsMargins(10, 6, 12, 6)
         strip.setSpacing(5)
         self.tabbar = QTabBar()
-        self.tabbar.setTabsClosable(True)
         self.tabbar.setUsesScrollButtons(True)
         self.tabbar.setExpanding(False)
         self.tabbar.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabbar.setIconSize(QSize(18, 18))
         self.tabbar.setDrawBase(False)
         style(self.tabbar, """
-            QTabBar::scroller { width: 32px; }
-            QTabBar QToolButton { background: #302a3c; border: 0; border-radius: 12px; }
+            QTabBar::scroller { width: 60px; }
+            QTabBar QToolButton { background: #302a3c; border: 0; border-radius: 10px; }
             QTabBar QToolButton:hover { background: #493968; }
-            QTabBar::tab { color: #d4c9e2; background: #26212f; padding: 7px 12px;
-                           margin-right: 4px; border-radius: 18px; max-width: 230px; font-size: 14px; }
-            QTabBar::tab:hover:!selected { background: #373043; }
-            QTabBar::tab:selected { color: #f6edff; background: #513b71; border-radius: 12px; }
+            QTabBar::tab { color: #d4c9e2; background: #231e2c; padding: 5px 3px 5px 12px;
+                           margin: 0 5px 0 0; border-radius: 12px; min-width: 108px;
+                           max-width: 248px; font-size: 14px; font-weight: 500; }
+            QTabBar::tab:hover:!selected { color: #f6efff; background: #362e44; }
+            QTabBar::tab:selected { color: #35155e; background: #cfb4ff; }
         """)
         self.vertical_action = ShapeButton(symbol="tabs", height=38, padding=9)
         self.vertical_action.setAccessibleName("Vertical tabs")
@@ -148,9 +151,9 @@ class PDFReader(QMainWindow):
         self.vertical_tabs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         style(self.vertical_tabs, """
             QListWidget { background: #1d1923; border: 0; padding: 6px; outline: 0; }
-            QListWidget::item { border-radius: 21px; margin: 2px 0; }
+            QListWidget::item { border-radius: 14px; margin: 2px 0; }
             QListWidget::item:hover { background: #362e44; }
-            QListWidget::item:selected { background: #59407e; border-radius: 14px; }
+            QListWidget::item:selected { background: #cfb4ff; }
         """)
         self.vertical_tabs.currentRowChanged.connect(self.tabbar.setCurrentIndex)
         body.addWidget(self.vertical_tabs)
@@ -225,7 +228,7 @@ class PDFReader(QMainWindow):
         if changed & {"icons", "accent", "surfaces", "custom"}:
             self.vertical_tabs.viewport().update()
             for i in range(self.tabbar.count()):
-                self.tabbar.setTabIcon(i, icon(self._tab_symbol(self.pages.widget(i))))
+                self._style_tab(i, i == self.tabbar.currentIndex())
 
     def toggle_settings(self):
         self._leave_focus_mode()
@@ -343,28 +346,41 @@ class PDFReader(QMainWindow):
         if enabled:
             self.vertical_tabs.setCurrentRow(self.tabbar.currentIndex())
 
-    def _close_button(self, widget):
-        button = QToolButton()
-        set_glyph(button, "close")
-        button.setIconSize(QSize(14, 14))
-        button.setFixedSize(22, 22)
+    def _close_button(self, widget, parent):
+        button = QToolButton(parent)
+        button.setIconSize(QSize(18, 18))
+        button.setFixedSize(26, 26)
+        button.setCursor(Qt.PointingHandCursor)
+        # When a page is hidden, Qt can otherwise move focus to another tab's
+        # close button. Keyboard users close the active tab with Ctrl+W.
+        button.setFocusPolicy(Qt.NoFocus)
         button.setAccessibleName("Close tab")
-        button.setToolTip("Close tab")
-        style(button, """
-            QToolButton { background: transparent; border: 0; border-radius: 11px; }
-            QToolButton:hover { background: #665277; }
-            QToolButton:pressed { background: #805c8a; }
-        """)
         button.clicked.connect(lambda: self.close_tab(self.pages.indexOf(widget)))
         return button
+
+    def _style_tab(self, index, selected):
+        item = self.vertical_tabs.item(index)
+        row = self.vertical_tabs.itemWidget(item)
+        color = ON_PRIMARY if selected else MUTED
+        self.tabbar.setTabIcon(index, icon(item.data(Qt.UserRole), color))
+        style(row.title_label, f"color: {color}; font-size: 14px; font-weight: 500;")
+        overlay = "0, 0, 0" if selected else "255, 255, 255"
+        for button in (row.close_button, row.horizontal_close):
+            button.setToolTip("Close tab (Ctrl+W)" if selected else "Close tab")
+            set_glyph(button, "close", color)
+            style(button, f"""
+                QToolButton {{ background: transparent; border: 0; border-radius: 13px; }}
+                QToolButton:hover {{ background: rgba({overlay}, 36); }}
+                QToolButton:pressed {{ background: rgba({overlay}, 60); }}
+            """)
 
     def _update_vertical_title(self, index):
         item = self.vertical_tabs.item(index)
         row = self.vertical_tabs.itemWidget(item)
         title = self.tabbar.tabText(index)
-        label = row.title_label
         item.setData(Qt.AccessibleTextRole, title)
-        label.setText(label.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, 148))
+        row.title_label.setText(title)
+        row.title_label.setToolTip(self.tabbar.tabToolTip(index))
         row.setToolTip(self.tabbar.tabToolTip(index))
 
     @staticmethod
@@ -380,22 +396,25 @@ class PDFReader(QMainWindow):
         symbol = self._tab_symbol(widget)
         self.tabbar.insertTab(idx, icon(symbol), title)
         self.tabbar.setTabToolTip(idx, title)
-        preferred = self.tabbar.style().styleHint(QStyle.StyleHint.SH_TabBar_CloseButtonPosition)
-        if preferred == QTabBar.ButtonPosition.LeftSide.value:
-            self.tabbar.setTabButton(idx, QTabBar.ButtonPosition.LeftSide, None)
-        self.tabbar.setTabButton(idx, QTabBar.ButtonPosition.RightSide, self._close_button(widget))
+        # Qt anchors a tab button at the outer edge, ignoring the tab's CSS
+        # padding and margin. Reserve space for the inset and inter-tab gap.
+        slot = QWidget()
+        close = self._close_button(widget, slot)
+        slot.setFixedSize(close.width() + 10, close.height())
+        self.tabbar.setTabButton(idx, QTabBar.ButtonPosition.RightSide, slot)
         item = QListWidgetItem()
         item.setData(Qt.UserRole, symbol)
         item.setSizeHint(QSize(0, 48))
         self.vertical_tabs.insertItem(idx, item)
         row = QWidget()
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(36, 0, 10, 0)
-        row.title_label = QLabel()
-        style(row.title_label, "color: #f0e7fc;")
+        layout.setContentsMargins(38, 0, 8, 0)
+        layout.setSpacing(6)
+        row.title_label = FilenameLabel()
         row.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(row.title_label, 1)
-        row.close_button = self._close_button(widget)
+        row.horizontal_close = close
+        row.close_button = self._close_button(widget, row)
         layout.addWidget(row.close_button)
         row.title_label.setVisible(self._tabs_expanded)
         row.close_button.setVisible(self._tabs_expanded)
@@ -492,9 +511,13 @@ class PDFReader(QMainWindow):
             self._leave_focus_mode()
         if self.settings_panel and self.settings_panel.isVisible():
             self.settings_panel.dismiss()
+        previous = self.pages.currentWidget()
+        if previous and previous is not self.pages.widget(index):
+            self._style_tab(self.pages.indexOf(previous), False)
         self.pages.setCurrentIndex(index)
         if self.vertical_tabs.item(index):
             self.vertical_tabs.setCurrentRow(index)
+            self._style_tab(index, True)
         widget = self.pages.currentWidget()
         self.setWindowTitle(f"{self.tabbar.tabText(index)} · rt-PDF")
         self.btn_audio.setVisible(isinstance(widget, ViewerPage) and bool(widget.viewer.ann_manager.recordings))
@@ -629,7 +652,7 @@ class PDFReader(QMainWindow):
             return
         page.setProperty("dirty", dirty)
         name = os.path.basename(page.viewer.current_pdf_path)
-        title = f"{name} •" if dirty else name
+        title = f"• {name}" if dirty else name
         page.doc_title.setText(name)
         self.tabbar.setTabText(idx, title)
         self.tabbar.setTabToolTip(idx, page.viewer.current_pdf_path)
