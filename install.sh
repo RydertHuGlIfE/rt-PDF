@@ -6,7 +6,7 @@ root=$(cd -- "$(dirname -- "$0")" && pwd -P)
 mapfile -t modules < "$root/packaging/modules.txt"
 files=(main.py LICENSE README.md requirements.txt packaging/modules.txt "${modules[@]}")
 # Preserve the README's relative links without bundling other local files.
-for asset in docs/nav/{install,study,split,edit,tools,shortcuts}.svg \
+for asset in docs/nav/{install,windows,study,split,edit,tools,shortcuts}.svg \
              docs/screenshots/{reader,split-view,editing,radial,wheel,tools,organize,lecture-sheets,settings}.png; do
     if [[ -f "$root/$asset" ]]; then files+=("$asset"); fi
 done

@@ -14,7 +14,11 @@
 
 <p align="center">
   <a href="#install-on-linux"><img src="docs/nav/install.svg" alt="Install on Linux"></a>
-  <a href="#studynotes"><img src="docs/nav/study.svg" alt="Study notes"></a>
+  <a href="#install-on-windows"><img src="docs/nav/windows.svg" alt="Install on Windows"></a>
+</p>
+
+<p align="center">
+  <a href="#study-notes"><img src="docs/nav/study.svg" alt="Study notes"></a>
   <a href="#read-side-by-side"><img src="docs/nav/split.svg" alt="Split view"></a>
   <a href="#edit-pdf-text"><img src="docs/nav/edit.svg" alt="Editing"></a>
   <a href="#pdf-tools"><img src="docs/nav/tools.svg" alt="PDF tools"></a>
@@ -107,10 +111,17 @@ Use the toolbar on the right or choose **Radial** for a movable wheel. Drag its 
 
 Text edits and annotations share one undo history. Use **Save As** (`Ctrl+Shift+S`) to keep a separate annotated copy. After an unexpected exit, rt-PDF can reopen your draft in an editable tab. The original stays untouched until you save.
 
+On Windows, another app can lock the PDF while you edit it. If saving fails, close the file in the other app and try again. You can also use **Save As** to keep your edits in a new file.
+
 <details>
 <summary>Where recovery drafts live and when they are removed</summary>
 
-Drafts contain **unencrypted edit data**, including text, under `~/.config/rt-PDF/recovery` or `$XDG_CONFIG_HOME/rt-PDF/recovery`. The app checks for changes every 300 ms while you type. A sudden exit can lose the latest keystrokes.
+Drafts contain **unencrypted edit data**, including text. The app checks for changes every 300 ms while you type. A sudden exit can lose the latest keystrokes.
+
+| Platform | Recovery folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\rt-PDF\recovery` |
+| Linux | `~/.config/rt-PDF/recovery` or `$XDG_CONFIG_HOME/rt-PDF/recovery` |
 
 Saving, undoing all changes or explicitly discarding edits clears the draft. If the original file is missing or its size or modification time has changed, rt-PDF keeps the draft and skips automatic restoration.
 
@@ -230,9 +241,15 @@ Both installers use [packaging/modules.txt](packaging/modules.txt). Add new appl
 
 ## Install on Windows
 
-**[Download rt-PDF-Setup.exe](https://github.com/RydertHuGlIfE/rt-PDF/releases/latest/download/rt-PDF-Setup.exe)** for Windows 10 and 11 on x64. Run the installer and follow the wizard. It bundles Python and Qt, installs for your account and adds a Start menu entry. The desktop shortcut is optional. You can use **Open with → rt-PDF** without changing your default PDF reader.
+**[Download rt-PDF-Setup.exe](https://github.com/RydertHuGlIfE/rt-PDF/releases/latest/download/rt-PDF-Setup.exe)** · [SHA-256 checksum](https://github.com/RydertHuGlIfE/rt-PDF/releases/latest/download/rt-PDF-Setup.exe.sha256)
 
-Close rt-PDF before running a newer installer. To remove it, use **Settings → Apps**. The Windows preview is unsigned, so Windows may show an unknown publisher warning.
+The Windows preview supports **Windows 10 and 11 on x64**. The installer includes Python and Qt and works offline. It installs for your account without administrator access.
+
+1. Run `rt-PDF-Setup.exe`. The preview is unsigned, so Windows may show an unknown publisher warning.
+2. Choose whether to add a desktop shortcut, then select **Install**.
+3. Launch **rt-PDF** from the Start menu, or right-click a PDF in File Explorer and choose **Open with → rt-PDF**. Setup leaves your default PDF reader unchanged.
+
+To update, close rt-PDF and run the new installer. To uninstall, find **rt-PDF** in **Settings → Apps** and select **Uninstall**.
 
 <details>
 <summary>Build the Windows installer on Linux</summary>
