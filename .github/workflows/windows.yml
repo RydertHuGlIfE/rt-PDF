@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version number (for example 0.6.1)
+        description: Version number (for example 0.6.2)
         required: true
         type: string
 
@@ -48,10 +48,15 @@ jobs:
           $installer = '.\dist\rt-PDF-Setup.exe'
           $expected = (Get-Content "$installer.sha256").Split(' ')[0]
           if ((Get-FileHash $installer).Hash -ne $expected) { throw "Checksum mismatch" }
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs\rt-PDF'
-          $setup = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait
+          $dir = Join-Path $env:RUNNER_TEMP 'Custom reader path\rt-PDF'
+          $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$dir" -PassThru -Wait
           if ($setup.ExitCode -ne 0) { throw "Setup failed" }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\rt-PDF'
+          $entry = Get-ItemProperty $key
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Uninstall rt-PDF.lnk'
+          if ($entry.InstallLocation -ne $dir -or !(Test-Path $shortcut)) { throw "Missing uninstall entry" }
           & "$dir\app\python.exe" -B -u .\packaging\windows\smoke.py
           if ($LASTEXITCODE -ne 0) { throw "Windows smoke test failed" }
           $remove = Start-Process -FilePath "$dir\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
-          if ($remove.ExitCode -ne 0 -or (Test-Path "$dir\app\rt-PDF.exe")) { throw "Uninstall failed" }
+          if ($remove.ExitCode -ne 0 -or (Test-Path "$dir\app\rt-PDF.exe") -or
+              (Test-Path $key) -or (Test-Path $shortcut)) { throw "Uninstall failed" }

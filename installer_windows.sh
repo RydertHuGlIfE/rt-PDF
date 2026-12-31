@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")" && pwd -P)
 cd "$root"
 
-version=0.6.1
+version=0.6.2
 case ${1:-} in
     -h|--help)
         echo "Usage: ./installer_windows.sh [version]"

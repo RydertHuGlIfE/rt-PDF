@@ -64,20 +64,14 @@ class AnnotationStroke:
                                         box.width() * scale_x, box.height() * scale_y), color)
         elif self.tool in (ToolType.PEN, ToolType.HIGHLIGHTER) and len(self.points) > 1:
             pen_color = QColor(self.color)
-            if self.tool == ToolType.HIGHLIGHTER:
-                pen_color.setAlpha(int(min(self.opacity, 1.0) * 128))
-                painter.setCompositionMode(
-                    QPainter.CompositionMode.CompositionMode_Screen if dark_pages
-                    else QPainter.CompositionMode.CompositionMode_Multiply
-                )
-            else:
-                pen_color.setAlpha(int(min(self.opacity, 1.0) * 255))
-                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            # Freehand highlights are translucent PDF ink, including over dark artwork.
+            limit = 0.5 if self.tool == ToolType.HIGHLIGHTER else 1.0
+            pen_color.setAlphaF(min(self.opacity, limit))
+            painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
             pen = QPen(pen_color)
             pen.setWidthF(max(1.0, self.width * scale_x))
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            painter.setPen(pen)
             path = QPainterPath()
             start = self.points[0]
             path.moveTo(
@@ -89,7 +83,8 @@ class AnnotationStroke:
                     page_rect.x() + pt.x() * scale_x,
                     page_rect.y() + pt.y() * scale_y,
                 )
-            painter.drawPath(path)
+            # Never fill the path with the brush left by an audio or hover overlay.
+            painter.strokePath(path, pen)
 
         elif self.tool == ToolType.RECTANGLE and self.rect:
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)

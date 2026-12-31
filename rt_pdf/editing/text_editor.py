@@ -2,6 +2,7 @@
 from array import array
 from collections import OrderedDict
 import glob
+from functools import lru_cache
 import hashlib
 import os
 import re
@@ -10,7 +11,7 @@ import sys
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, QStandardPaths, Signal
+from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QSize, Signal
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetrics, QFontMetricsF,
                            QImage, QRegion, QShortcut, QTransform)
 from PySide6.QtWidgets import (
@@ -45,41 +46,19 @@ def _load_local_fonts():
 
 def _clean_font_family(pdf_font_name: str) -> str:
     """Strips PDF subset prefix and style suffixes without corrupting 'TimesNewRoman'."""
-    name = pdf_font_name.split("+", 1)[-1]
-    name = name.split(",")[0].strip()
-
+    name = re.sub(r"^[A-Z]{6}\+", "", pdf_font_name).split(",")[0].strip()
+    name = re.sub(r"(?:PS)?(?:MT|PS)$", "", name)
     name = re.sub(
-        r"(?:PS)?[-_]?(?:Bold|Italic|Oblique|Regular|Medium|SemiBold|DemiBold|Demi|ExtraBold|Light|Heavy|Condensed)*(?:MT|PS|Std|Pro)?$",
-        lambda m: re.sub(r"(PS|MT|Std|Pro)$", "", m.group(0)),
-        name,
+        r"(?:[ _-]?(?:Bold|Italic|Oblique|Regular|Medium|SemiBold|DemiBold|Demi|ExtraBold|Light|Heavy)"
+        r"|[ _-](?:Book|Black))+$", "", name, flags=re.IGNORECASE,
     )
-    name = re.sub(r"[-_ ](Roman|Book|Black)\b", "", name, flags=re.IGNORECASE)
-    name = re.sub(
-        r"[-_ ]?(Bold|Italic|Oblique|Regular|Medium|SemiBold|DemiBold|Demi|ExtraBold|Light|Heavy|Condensed)+",
-        "",
-        name,
-        flags=re.IGNORECASE,
-    )
-    name = re.sub(r"(PS|MT)$", "", name).strip(" -_")
+    name = re.sub(r"(?<!New)[-_ ]Roman$|(?:PS|MT)$", "", name).strip(" -_")
+    return name
 
-    if " " not in name:
-        name = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
-    name = name.strip()
 
-    aliases = {
-        "Times New Roman": "Times New Roman",
-        "Times": "Liberation Serif",
-        "Helvetica": "Liberation Sans",
-        "Arial": "Liberation Sans",
-        "Courier": "Liberation Mono",
-        "Courier New": "Liberation Mono",
-        "Calibri": "Carlito",
-        "Cambria": "Caladea",
-        "Nimbus Sans": "Nimbus Sans",
-        "Nimbus Roman": "Nimbus Roman",
-        "Nimbus Mono": "Nimbus Mono PS",
-    }
-    return aliases.get(name, name)
+def _family_key(name):
+    # Match PostScript and display names, e.g. DejaVuSans and DejaVu Sans.
+    return re.sub(r"[ _-]", "", name.casefold())
 
 
 def _is_variable_font_file(path: str) -> bool:
@@ -90,50 +69,67 @@ def _is_variable_font_file(path: str) -> bool:
 def _find_local_font_file(clean_family: str, is_bold: bool, is_italic: bool) -> Optional[str]:
     if not os.path.isdir(_LOCAL_FONT_DIR):
         return None
-    target = re.sub(r"[^a-z0-9]", "", clean_family.lower())
-    best: Optional[Tuple[int, str]] = None
+    family = _family_key(clean_family)
+    styles = {
+        (False, False): ("", "regular", "book"),
+        (True, False): ("bold", "bd"),
+        (False, True): ("italic", "oblique", "it"),
+        (True, True): ("bolditalic", "boldoblique", "bi"),
+    }
+    matches = {family + style for style in styles[is_bold, is_italic]}
     for path in glob.glob(os.path.join(_LOCAL_FONT_DIR, "*")):
-        if not path.lower().endswith((".ttf", ".otf")):
-            continue
-        bn = os.path.basename(path).lower()
-        bn_norm = re.sub(r"[^a-z0-9]", "", bn)
-        if target and target not in bn_norm:
-            continue
-        has_b = any(w in bn for w in ("bold", "bd", "heavy"))
-        has_i = any(w in bn for w in ("italic", "oblique", "it", "bi"))
-        score = (2 if has_b == is_bold else 0) + (2 if has_i == is_italic else 0)
-        if best is None or score > best[0]:
-            best = (score, path)
-    return best[1] if best else None
+        stem, ext = os.path.splitext(os.path.basename(path))
+        if ext.lower() in (".ttf", ".otf") and _family_key(stem) in matches:
+            return path
+    return None
 
 
 def _pick_installed_qt_family(clean: str, candidates: List[str]) -> str:
-    installed = set(QFontDatabase.families())
-    for fam in ([clean] + candidates if clean else candidates):
-        if fam in installed and len(QFontDatabase.styles(fam)) >= 2:
-            return fam
-    for fam in ([clean] + candidates if clean else candidates):
-        if fam in installed:
-            return fam
+    installed = {_family_key(family): family for family in QFontDatabase.families()}
+    equivalents = {
+        "helvetica": ("Arial", "Liberation Sans"),
+        "times": ("Times New Roman", "Liberation Serif"),
+        "courier": ("Courier New", "Liberation Mono"),
+        "calibri": ("Carlito",), "cambria": ("Caladea",),
+        "liberationsans": ("Arial",), "liberationserif": ("Times New Roman",),
+        "liberationmono": ("Courier New",),
+    }
+    for family in (clean, *equivalents.get(_family_key(clean), ()), *candidates):
+        if match := installed.get(_family_key(family)):
+            return match
     return ""
 
 
+@lru_cache(maxsize=1)
+def _windows_font_files():
+    """Read system and per-user font registrations once, on the first edit."""
+    import winreg
+
+    files = {}
+    folder = os.path.join(os.environ["WINDIR"], "Fonts")
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") as key:
+                for index in range(winreg.QueryInfoKey(key)[1]):
+                    name, value, kind = winreg.EnumValue(key, index)
+                    if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+                        continue
+                    if not value.lower().endswith((".ttf", ".otf")):
+                        continue
+                    name = re.sub(r"\s*\((TrueType|OpenType)\)$", "", name, flags=re.I)
+                    files[_family_key(name)] = os.path.join(folder, os.path.expandvars(value))
+        except OSError:
+            continue
+    return files
+
+
 def _windows_font(family, bold, italic):
-    # Qt provides the display family. PDF export also needs the actual font file.
-    families = {
-        "Arial": ("arial", "arialbd", "ariali", "arialbi"),
-        "Times New Roman": ("times", "timesbd", "timesi", "timesbi"),
-        "Courier New": ("cour", "courbd", "couri", "courbi"),
-        "Calibri": ("calibri", "calibrib", "calibrii", "calibriz"),
-        "Consolas": ("consola", "consolab", "consolai", "consolaz"),
-        "Segoe UI": ("segoeui", "segoeuib", "segoeuii", "segoeuiz"),
-    }
-    if family in families:
-        filename = families[family][int(bold) + 2 * int(italic)] + ".ttf"
-        for folder in QStandardPaths.standardLocations(QStandardPaths.FontsLocation):
-            path = os.path.join(folder, filename)
-            if os.path.isfile(path):
-                return path
+    styles = (("","regular","book"), ("bold",), ("italic","oblique"), ("bolditalic","boldoblique"))
+    files = _windows_font_files()
+    for suffix in styles[int(bold) + 2 * int(italic)]:
+        path = files.get(_family_key(family) + suffix)
+        if path and os.path.isfile(path):
+            return path
     return None
 
 
@@ -149,7 +145,12 @@ def resolve_font(pdf_font_name: str, flags: int) -> Tuple[Optional[str], str, st
     is_italic = bool(flags & 2)
     is_bold = bool(flags & 16)
     is_mono = bool(flags & 8) or any(w in low for w in ("mono", "courier", "consolas", "menlo", "code"))
-    is_serif = bool(flags & 4) or any(w in low for w in ("times", "serif", "georgia", "garamond", "palatino", "cambria", "caladea"))
+    # Some subset fonts (including DejaVu Sans in the audio sample) set the
+    # serif flag even when the family explicitly identifies a sans face.
+    sans = any(w in low for w in ("sans", "arial", "helvetica", "calibri", "segoe"))
+    is_serif = not sans and (bool(flags & 4) or any(
+        w in low for w in ("times", "serif", "georgia", "garamond", "palatino", "cambria", "caladea")
+    ))
 
     if is_mono:
         base14 = {
@@ -184,7 +185,7 @@ def resolve_font(pdf_font_name: str, flags: int) -> Tuple[Optional[str], str, st
     if not ttf_path and sys.platform == "win32":
         ttf_path = _windows_font(qt_family, is_bold, is_italic)
     elif not ttf_path:
-        query_family = f"{clean},{fallback_chain}" if clean and len(clean) > 2 else fallback_chain
+        query_family = f"{qt_family or clean},{fallback_chain}"
         pattern = f"{query_family}:weight={'bold' if is_bold else 'regular'}:slant={'italic' if is_italic else 'roman'}"
         try:
             res = subprocess.run(

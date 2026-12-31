@@ -11,6 +11,7 @@ BrandingText "rt-PDF ${VERSION}"
 !include "x64.nsh"
 !include "WinVer.nsh"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\rt-PDF"
+InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 !define READER "$INSTDIR\app\rt-PDF.exe"
 !define MUI_ICON "logo.ico"
 !define MUI_UNICON "logo.ico"
@@ -19,6 +20,9 @@ BrandingText "rt-PDF ${VERSION}"
 !define MUI_FINISHPAGE_RUN_TEXT "Open rt-PDF"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_DIRECTORYPAGE_TEXT_TOP "Choose a writable folder for rt-PDF. To move an existing installation, uninstall it first."
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateDestination
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -52,18 +56,39 @@ Function .onInit
         Abort
     ${EndIf}
     SetRegView 64
+FunctionEnd
+
+Function ValidateDestination
+    ; Check the actual selection, including silent installs with /D=.
+    ReadRegStr $1 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+    ${If} $1 != ""
+    ${AndIf} $1 != $INSTDIR
+    ${AndIf} ${FileExists} "$1\app\rt-PDF.exe"
+        MessageBox MB_ICONSTOP "rt-PDF is installed in $1. Choose that folder to update, or uninstall rt-PDF before moving it." /SD IDOK
+        Abort
+    ${EndIf}
+    ${If} $1 != $INSTDIR
+        ${If} ${FileExists} "$INSTDIR\Uninstall.exe"
+        ${OrIf} ${FileExists} "$INSTDIR\app\*.*"
+            MessageBox MB_ICONSTOP "The folder contains another application. Choose an empty folder for rt-PDF." /SD IDOK
+            Abort
+        ${EndIf}
+    ${EndIf}
     !insertmacro CheckClosed
 FunctionEnd
 
 Section "rt-PDF and Start menu shortcut" Main
     SectionIn RO
+    Call ValidateDestination
     SetOutPath "$INSTDIR\app"
     File /r "app\*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortcut "$SMPROGRAMS\rt-PDF.lnk" "${READER}"
+    CreateShortcut "$SMPROGRAMS\Uninstall rt-PDF.lnk" "$INSTDIR\Uninstall.exe"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "rt-PDF"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "rt-PDF contributors"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "${READER}"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" '"${READER}",0'
     WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
@@ -88,6 +113,7 @@ FunctionEnd
 
 Section "Uninstall"
     Delete "$SMPROGRAMS\rt-PDF.lnk"
+    Delete "$SMPROGRAMS\Uninstall rt-PDF.lnk"
     Delete "$DESKTOP\rt-PDF.lnk"
     DeleteRegValue HKCU "Software\Classes\.pdf\OpenWithProgids" "rt-PDF.Document"
     DeleteRegKey HKCU "Software\Classes\rt-PDF.Document"

@@ -19,6 +19,7 @@ CACHE = ROOT / "build/windows"
 PYTHON = "3.14.11"
 PYTHON_SHA256 = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 ZIG = "0.15.2"
+DEJAVU_SHA256 = "7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a"
 SETUP = "rt-PDF-Setup.exe"
 
 
@@ -66,6 +67,20 @@ def runtime(app):
         bundle.extractall(app)
     # Only load modules from the installation, regardless of the opened PDF's folder.
     (app / "python314._pth").write_text("python314.zip\n.\npackages\n", encoding="ascii")
+
+
+def editor_fonts(app):
+    # PDF subsets can omit Unicode maps or glyphs needed for newly typed text.
+    archive = download("https://github.com/dejavu-fonts/dejavu-fonts/releases/download/"
+                       "version_2_37/dejavu-fonts-ttf-2.37.zip", DEJAVU_SHA256)
+    folder = app / "assets/fonts"
+    folder.mkdir(parents=True)
+    with ZipFile(archive) as bundle:
+        root = "dejavu-fonts-ttf-2.37/"
+        (folder / "LICENSE-DejaVu.txt").write_bytes(bundle.read(root + "LICENSE"))
+        for style in ("", "-Bold", "-Oblique", "-BoldOblique"):
+            name = f"DejaVuSans{style}.ttf"
+            (folder / name).write_bytes(bundle.read(root + "ttf/" + name))
 
 
 def dependencies(work, app):
@@ -158,6 +173,7 @@ def main():
         makensis = nsis_compiler(work)
         runtime(app)
         print("[2/4] Collecting Windows dependencies")
+        editor_fonts(app)
         dependencies(work, app)
         print("[3/4] Compiling the Windows launcher")
         launcher(work, app, version)

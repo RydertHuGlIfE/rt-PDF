@@ -10,8 +10,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pymupdf
-from PySide6.QtCore import Qt, QPoint, QPointF, QSettings, QMimeData, QUrl, QTimer
-from PySide6.QtGui import (QColor, QWheelEvent, QDropEvent, QDragEnterEvent,
+from PySide6.QtCore import Qt, QPoint, QPointF, QRectF, QSettings, QMimeData, QUrl, QTimer
+from PySide6.QtGui import (QColor, QImage, QPainter, QWheelEvent, QDropEvent, QDragEnterEvent,
                            QNativeGestureEvent, QPointingDevice)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
@@ -19,7 +19,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 from PIL import Image
 
 from rt_pdf.app import PDFReader
-from rt_pdf.editing.annotations import ToolType
+from rt_pdf.editing.annotations import AnnotationStroke, ToolType
+from rt_pdf.editing.text_editor import _clean_font_family, _pick_installed_qt_family, resolve_font
 from rt_pdf.editing.recovery import directory, restore
 from rt_pdf.reader.presentation import Presentation
 from rt_pdf.tools import TOOLS
@@ -1613,6 +1614,44 @@ window.close()
         self.assertEqual(len(self.w.closed_tabs), 1)
         self.w.reopen_tab()
         self.assertIn("Alpha notes 1", self.w.pages.currentWidget().viewer.page_text(0).text)
+
+    def test_freehand_ink_ignores_audio_and_hover_brush(self):
+        box = QRectF(0, 0, 100, 100)
+        for tool in (ToolType.PEN, ToolType.HIGHLIGHTER):
+            image = QImage(100, 100, QImage.Format_ARGB32)
+            image.fill(Qt.white)
+            painter = QPainter(image)
+            painter.setBrush(QColor("#cfb4ff"))
+            stroke = AnnotationStroke(tool, 0, [QPointF(10, 10), QPointF(90, 10),
+                                                QPointF(90, 90)], width=6)
+            stroke.render(painter, box, box.size())
+            painter.end()
+            self.assertEqual(image.pixelColor(70, 40), QColor(Qt.white))
+            self.assertNotEqual(image.pixelColor(50, 10), QColor(Qt.white))
+
+    def test_windows_wheel_lines_and_fractional_detents(self):
+        v = self.v
+        pos = QPointF(120, 120)
+        v.smooth_scroll = False
+        with patch("rt_pdf.reader.viewer.sys.platform", "win32"), \
+                patch.object(QApplication, "wheelScrollLines", return_value=3):
+            for delta, expected in ((-120, 60), (-30, 75), (120, 15)):
+                event = QWheelEvent(pos, pos, QPoint(), QPoint(0, delta), Qt.NoButton,
+                                    Qt.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+                v.wheelEvent(event)
+                self.assertEqual(v.verticalScrollBar().value(), expected)
+
+    def test_font_matching_prioritizes_the_pdf_family(self):
+        from PySide6.QtGui import QFontDatabase
+
+        fonts = ["Arial", "DejaVu Sans", "Times New Roman", "Calibri"]
+        with patch.object(QFontDatabase, "families", return_value=fonts):
+            for name, expected in (("ArialMT", "Arial"), ("ABCDEF+Calibri-Bold", "Calibri"),
+                                   ("TimesNewRomanPS-ItalicMT", "Times New Roman"),
+                                   ("DejaVuSans-BoldOblique", "DejaVu Sans")):
+                self.assertEqual(_pick_installed_qt_family(_clean_font_family(name), ["Arial"]), expected)
+        # The subset in the example PDF carries a misleading serif flag.
+        self.assertEqual(resolve_font("DejaVu Sans Bold", 20)[1], "hebo")
 
     def test_wheel_zoom_scroll_thumbnail_and_drop(self):
         v = self.v

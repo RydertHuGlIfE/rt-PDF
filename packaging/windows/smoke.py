@@ -7,13 +7,14 @@ from tempfile import TemporaryDirectory
 import time
 
 import pymupdf
-from PySide6.QtCore import QStandardPaths
+from PySide6.QtCore import QPoint, QPointF, QStandardPaths, Qt
+from PySide6.QtGui import QFontInfo, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 from rt_pdf.app import PDFReader
 from rt_pdf.editing.recovery import directory
 from rt_pdf.editing.signing import SignDialog
-from rt_pdf.editing.text_editor import TextEditOp
+from rt_pdf.editing.text_editor import TextEditManager, TextEditOp, build_edit_font
 from rt_pdf.paths import ROOT
 from rt_pdf.printing.dialog import PrintDialog
 from rt_pdf.tools.panel import ToolPage
@@ -59,6 +60,31 @@ def test_launcher(path):
             process.wait(timeout=10)
 
 
+def test_sample_fonts(temp):
+    original = Path(__file__).resolve().parents[2] / "examples" / "rt-PDF-audio.pdf"
+    manager = TextEditManager()
+    manager.load_from_pdf(str(original))
+    spans = manager.spans(0)
+    for text, bold in (("Hear the difference", True), ("Page attachment", False)):
+        span = next(s for s in spans if s.text.startswith(text))
+        op = TextEditOp(span.span_id, 0, span.bbox, span.bbox, span.origin, span.text,
+                        text + "s", span.font_name, span.font_size, span.flags,
+                        span.color, embedded_face=span.embedded_face)
+        preview = QFontInfo(build_edit_font(op, 30))
+        assert preview.family() == "DejaVu Sans" and preview.bold() == bold, preview.family()
+        manager.edits.setdefault(0, {})[span.span_id] = op
+    output = Path(temp) / "edited audio.pdf"
+    with pymupdf.open(original) as doc:
+        manager.apply_to_pdf_doc(doc)
+        doc.save(output)
+    manager.close()
+    with pymupdf.open(output) as doc:
+        saved = {s["text"]: s["font"] for b in doc[0].get_text("dict")["blocks"]
+                 for line in b.get("lines", []) for s in line["spans"]}
+        assert saved["Hear the differences"] in ("DejaVuSans-Bold", "DejaVu Sans Bold"), saved
+        assert saved["Page attachments"] in ("DejaVuSans", "DejaVu Sans Book"), saved
+
+
 def main():
     from PySide6 import QtMultimedia
 
@@ -72,6 +98,7 @@ def main():
         app = QApplication([])
         app.setApplicationName("rt-PDF")
         setup(app)
+        test_sample_fonts(temp)
         assert directory().parent == Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
         assert directory().is_absolute()
         window = PDFReader()
@@ -80,6 +107,13 @@ def main():
         app.processEvents()
         viewer = page.viewer
         assert viewer.doc.pageCount() == 1
+        viewer.smooth_scroll = False
+        viewer.set_zoom(2.0)
+        viewer.verticalScrollBar().setValue(0)
+        pos = QPointF(100, 100)
+        viewer.wheelEvent(QWheelEvent(pos, pos, QPoint(0, -18), QPoint(), Qt.NoButton,
+                                      Qt.NoModifier, Qt.ScrollPhase.ScrollUpdate, False))
+        assert viewer.verticalScrollBar().value() == 18
         span = viewer.text_manager.spans(0)[0]
         viewer._on_text_committed(TextEditOp(
             span.span_id, 0, span.bbox, span.bbox, span.origin, span.text, "Edited",

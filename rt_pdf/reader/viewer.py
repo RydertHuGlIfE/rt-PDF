@@ -34,12 +34,10 @@ class SmoothPdfViewer(QAbstractScrollArea):
     audioRequested = Signal(int)
     textLayerChanged = Signal()
 
-    TOUCHPAD_GAIN = 6.0                #inc speed
-    WHEEL_GAIN = 6.5                    #ins speed
-    PHASED_WHEEL_GAIN = 2.0
+    TOUCHPAD_GAIN = 1.0 if sys.platform == "win32" else 6.0
     FLICK_WINDOW = 0.10
     FLICK_DECAY = 0.24
-    DRAG_GAIN = 2
+    DRAG_GAIN = 1 if sys.platform == "win32" else 2
 
     MIN_ZOOM = 0.25
     MAX_ZOOM = 5.0
@@ -123,8 +121,8 @@ class SmoothPdfViewer(QAbstractScrollArea):
         self.hud.fitWidthRequested.connect(self.fit_width)
 
         self.smooth_scroll = True
-        self.smooth_time = 175.0           # matches panning flick momentum feel
-        self.touchpad_smooth_time = 120.0  # responsive 2D glide for touchpad streams
+        self.smooth_time = 85.0 if sys.platform == "win32" else 175.0
+        self.touchpad_smooth_time = 35.0 if sys.platform == "win32" else 120.0
         self._active_smooth_time = self.smooth_time
         self._pos_x = 0.0
         self._pos_y = 0.0
@@ -1405,9 +1403,16 @@ class SmoothPdfViewer(QAbstractScrollArea):
             dy = pixels.y() * self.TOUCHPAD_GAIN
             smooth_ms = self.touchpad_smooth_time
         else:
-            gain = self.PHASED_WHEEL_GAIN if event.phase() != Qt.ScrollPhase.NoScrollPhase else 1.0
-            dx = gain * angle.x() * horizontal.singleStep() / 40.0 * self.WHEEL_GAIN
-            dy = gain * angle.y() * vertical.singleStep() / 40.0 * self.WHEEL_GAIN
+            if sys.platform == "win32":
+                # A detent is 120 angle units. Honor the Windows line count,
+                # including fractional detents from precision wheels.
+                lines = QApplication.wheelScrollLines()
+                dx = angle.x() / 120 * min(lines * 20, horizontal.pageStep())
+                dy = angle.y() / 120 * min(lines * 20, vertical.pageStep())
+            else:
+                gain = 6.5 if event.phase() == Qt.ScrollPhase.NoScrollPhase else 13.0
+                dx = gain * angle.x() * horizontal.singleStep() / 40.0
+                dy = gain * angle.y() * vertical.singleStep() / 40.0
             if (event.modifiers() & Qt.KeyboardModifier.ShiftModifier) and dx == 0:
                 dx, dy = dy, 0.0
             smooth_ms = self.smooth_time

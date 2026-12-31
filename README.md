@@ -241,15 +241,14 @@ Both installers use [packaging/modules.txt](packaging/modules.txt). Add new appl
 
 ## Install on Windows
 
-**[Download rt-PDF-Setup.exe](https://github.com/RydertHuGlIfE/rt-PDF/releases/latest/download/rt-PDF-Setup.exe)** · [SHA-256 checksum](https://github.com/RydertHuGlIfE/rt-PDF/releases/latest/download/rt-PDF-Setup.exe.sha256)
-
 The Windows preview supports **Windows 10 and 11 on x64**. The installer includes Python and Qt and works offline. It installs for your account without administrator access.
 
-1. Run `rt-PDF-Setup.exe`. The preview is unsigned, so Windows may show an unknown publisher warning.
-2. Choose whether to add a desktop shortcut, then select **Install**.
-3. Launch **rt-PDF** from the Start menu, or right-click a PDF in File Explorer and choose **Open with → rt-PDF**. Setup leaves your default PDF reader unchanged.
+1. Look for `rt-PDF-Setup.exe` and its matching `.sha256` file in [GitHub Releases](https://github.com/RydertHuGlIfE/rt-PDF/releases). If no Windows build is available, see the build instructions below.
+2. Run `rt-PDF-Setup.exe`. The preview is unsigned, so Windows may show an unknown publisher warning.
+3. Choose whether to add a desktop shortcut. On **Choose Install Location**, keep the default or select **Browse** to pick a writable folder, then select **Install**.
+4. Launch **rt-PDF** from the Start menu, or right-click a PDF in File Explorer and choose **Open with → rt-PDF**. Setup leaves your default PDF reader unchanged.
 
-To update, close rt-PDF and run the new installer. To uninstall, find **rt-PDF** in **Settings → Apps** and select **Uninstall**.
+To update, close rt-PDF and run the new installer in the same folder. To move the app, uninstall it first. Open **Uninstall rt-PDF** from the Start menu, select **rt-PDF** under **Settings → Apps**, or run `Uninstall.exe` in the installation folder.
 
 <details>
 <summary>Build the Windows installer on Linux</summary>
