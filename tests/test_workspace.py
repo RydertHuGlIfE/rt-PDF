@@ -10,12 +10,13 @@ from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from annotation import ToolType
-from appearance import DEFAULTS, OPTIONS, theme
-from homepage import HomePage
-from main import PDFReader, ViewerPage
-from material import WaveSlider
-from toolkit import TOOLS
+from rt_pdf.app import PDFReader
+from rt_pdf.editing.annotations import ToolType
+from rt_pdf.reader.page import ViewerPage
+from rt_pdf.tools import TOOLS
+from rt_pdf.ui.appearance import DEFAULTS, OPTIONS, theme
+from rt_pdf.ui.home import HomePage
+from rt_pdf.ui.material import WaveSlider
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -66,7 +67,7 @@ class WorkspaceTest(unittest.TestCase):
         window.open_tool("stamp")
         window.btn_settings.click()
         panel = window.settings_panel
-        with patch("preferences.QColorDialog.getColor", return_value=QColor("#318542")):
+        with patch("rt_pdf.ui.preferences.QColorDialog.getColor", return_value=QColor("#318542")):
             panel.custom.click()
         self.assertEqual(theme["custom"], "#318542")
         self.assertEqual(theme["accent"], "Custom")

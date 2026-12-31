@@ -9,9 +9,9 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from pdf_ops import parse_page_ranges
-from pdf_compression import compress_pdf, compress_pdf_to_target
-from tool_jobs import run_job
+from rt_pdf.tools.compression import compress_pdf, compress_pdf_to_target
+from rt_pdf.tools.operations import parse_page_ranges
+from rt_pdf.tools.worker import run_job
 
 
 class PdfToolsTest(unittest.TestCase):

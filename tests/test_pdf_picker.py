@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, QSettings
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from pdf_picker import PdfPicker
+from rt_pdf.ui.file_picker import PdfPicker
 
 
 class PickerTest(unittest.TestCase):

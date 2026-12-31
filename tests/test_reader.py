@@ -16,15 +16,16 @@ from PySide6.QtGui import (QColor, QWheelEvent, QDropEvent, QDragEnterEvent,
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
-from annotation import ToolType
-from appearance import theme
-from main import PDFReader
-from organizer import Organizer
-from recovery import directory, restore
-from homepage import FilenameLabel
-from toolkit import TOOLS
 from PIL import Image
-from presentation import Presentation
+
+from rt_pdf.app import PDFReader
+from rt_pdf.editing.annotations import ToolType
+from rt_pdf.editing.recovery import directory, restore
+from rt_pdf.reader.presentation import Presentation
+from rt_pdf.tools import TOOLS
+from rt_pdf.tools.organizer import Organizer
+from rt_pdf.ui.appearance import theme
+from rt_pdf.ui.widgets import FilenameLabel
 
 
 class ReaderTest(unittest.TestCase):
@@ -263,7 +264,7 @@ class ReaderTest(unittest.TestCase):
         reader = self.w.open_document(str(path))
         viewer = reader.viewer
         self.assertFalse(viewer.text_manager.pdf_spans)
-        with patch("study.monotonic", side_effect=range(1000)):
+        with patch("rt_pdf.reader.study.monotonic", side_effect=range(1000)):
             reader.toggle_study()
             study = reader.sidebar.study
             self.assertTrue(study._pending)
@@ -285,7 +286,7 @@ class ReaderTest(unittest.TestCase):
             read.assert_not_called()
 
     def test_study_live_highlights_comments_and_page_notes(self):
-        from pdf_ops import revision_notes
+        from rt_pdf.tools.operations import revision_notes
         self.key(Qt.Key_F6)
         study = self.page.sidebar.study
         self.key(Qt.Key_H)
@@ -386,7 +387,7 @@ class ReaderTest(unittest.TestCase):
         home = self.w.pages.currentWidget()
         home.btn_tools_tab.click()
         self.assertTrue(home.btn_organize.isVisible())
-        with patch("main.PdfPicker.choose", return_value=str(self.path)), patch.object(self.w, "organize") as open_dialog:
+        with patch("rt_pdf.app.PdfPicker.choose", return_value=str(self.path)), patch.object(self.w, "organize") as open_dialog:
             home.btn_organize.click()
             open_dialog.assert_called_once_with(self.page)
         self.assertIs(self.w.pages.currentWidget(), self.page)
@@ -404,7 +405,7 @@ class ReaderTest(unittest.TestCase):
             dialog.delete_page()
             dialog.choose_output()
 
-        with patch("organizer.QFileDialog.getSaveFileName", return_value=(str(out), "")):
+        with patch("rt_pdf.tools.organizer.QFileDialog.getSaveFileName", return_value=(str(out), "")):
             QTimer.singleShot(70, export)
             self.key(Qt.Key_O, Qt.ControlModifier | Qt.ShiftModifier)
         self.assertEqual(self.w.pages.currentWidget().viewer.doc.pageCount(), 4)
@@ -483,7 +484,7 @@ os._exit(0)
         drafts = {p.viewer.current_pdf_path: p for p in self.w.recent_views if p.property("dirty")}
         deleted = drafts[str(self.path)]
         self.assertNotIn("Alpha", deleted.viewer.page_text(0).text)
-        with patch("main.QMessageBox.question", return_value=QMessageBox.Discard):
+        with patch("rt_pdf.app.QMessageBox.question", return_value=QMessageBox.Discard):
             self.w.close_tab(self.w.pages.indexOf(deleted))
         self.assertEqual(len(list(directory().glob("*.json"))), 1)
         recovered = drafts[str(self.other)]
@@ -508,7 +509,7 @@ os._exit(0)
     def test_interrupted_save_leaves_source_and_draft(self):
         original = self.path.read_bytes()
         self.edit().btn_delete.click()
-        with patch("annotation.os.replace", side_effect=OSError("interrupted save")), patch("builtins.print"):
+        with patch("rt_pdf.editing.annotations.os.replace", side_effect=OSError("interrupted save")), patch("builtins.print"):
             self.assertFalse(self.v.save_document(str(self.path)))
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(set(self.root.glob("*.pdf")), {self.path, self.other})
@@ -519,7 +520,7 @@ os._exit(0)
     def test_recovery_failure_can_cancel_quit(self):
         self.edit().btn_delete.click()
         with patch.object(self.page.draft, "flush", return_value=False):
-            with patch("main.QMessageBox.question", return_value=QMessageBox.Cancel):
+            with patch("rt_pdf.app.QMessageBox.question", return_value=QMessageBox.Cancel):
                 self.assertFalse(self.w.close())
         self.assertTrue(self.w.isVisible())
         self.assertTrue(self.page.property("dirty"))
@@ -924,7 +925,8 @@ import sys
 from PySide6.QtCore import QSettings
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from main import PDFReader, setup
+from rt_pdf.app import PDFReader
+from rt_pdf.ui.material import setup
 app = QApplication([])
 QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, sys.argv[1])
 setup(app)
@@ -991,10 +993,10 @@ window.close()
         self.assertTrue(restored.sidebar.isVisible())
 
     def test_split_picker_cancel_and_non_document_restore(self):
-        with patch("main.PdfPicker.choose", return_value=""):
+        with patch("rt_pdf.app.PdfPicker.choose", return_value=""):
             self.w.btn_split.click()
             self.assertFalse(self.w.btn_split.isChecked())
-        with patch("main.PdfPicker.choose", return_value=str(self.other)):
+        with patch("rt_pdf.app.PdfPicker.choose", return_value=str(self.other)):
             self.w.btn_split.click()
         self.assertEqual(len(self.w.pages.pair), 2)
         self.w.btn_split.click()
@@ -1241,7 +1243,7 @@ window.close()
         e.btn_done.click()
         self.assertEqual(len(self.v._undo_sources), 1)
         self.edit(95)
-        with patch("text_editor.QColorDialog.getColor", return_value=QColor("#009933")):
+        with patch("rt_pdf.editing.text_editor.QColorDialog.getColor", return_value=QColor("#009933")):
             e.btn_color.click()
         e.btn_done.click()
         self.assertEqual(len(self.v._undo_sources), 2)
@@ -1271,7 +1273,7 @@ window.close()
         self.edit(95, 60, 1)
         e.btn_delete.click()
         output = self.root / "updated"
-        with patch("main.QFileDialog.getSaveFileName", return_value=(str(output), "")):
+        with patch("rt_pdf.app.QFileDialog.getSaveFileName", return_value=(str(output), "")):
             self.key(Qt.Key_S, Qt.ControlModifier | Qt.ShiftModifier)
         with pymupdf.open(str(output) + ".pdf") as doc:
             self.assertNotIn("Beta and gamma", doc[1].get_text())
@@ -1320,11 +1322,11 @@ window.close()
             dialog.destination.setCurrentIndex(0)
             if configure:
                 configure(dialog)
-            with patch("printing.QFileDialog.getSaveFileName", return_value=(str(output), "")):
+            with patch("rt_pdf.printing.dialog.QFileDialog.getSaveFileName", return_value=(str(output), "")):
                 dialog.submit.click()
             return dialog.result()
 
-        return patch("printing.PrintDialog.exec", accept)
+        return patch("rt_pdf.printing.dialog.PrintDialog.exec", accept)
 
     def test_print_shortcut_includes_unsaved_edits_and_ink(self):
         original = self.path.read_bytes()
@@ -1341,7 +1343,7 @@ window.close()
         editor.op.color = QColor("blue")
         output = self.root / "printed.pdf"
         with self.print_to_file(output, lambda d: d.ranges.button(1).click()), \
-                patch("main.QMessageBox.warning") as warning:
+                patch("rt_pdf.app.QMessageBox.warning") as warning:
             self.key(Qt.Key_P, Qt.ControlModifier)
         warning.assert_not_called()
         self.assertEqual(original, self.path.read_bytes())
@@ -1371,7 +1373,7 @@ window.close()
         self.wait()
         output = self.root / "rotated.pdf"
         with self.print_to_file(output, lambda d: d.ranges.button(1).click()), \
-                patch("main.QMessageBox.warning") as warning:
+                patch("rt_pdf.app.QMessageBox.warning") as warning:
             self.w.btn_print.click()
         warning.assert_not_called()
         with pymupdf.open(output) as doc:
@@ -1403,7 +1405,7 @@ window.close()
             dialog.copies.setValue(2)
             dialog.collate.setChecked(True)
 
-        with self.print_to_file(output, configure), patch("main.QMessageBox.warning") as warning:
+        with self.print_to_file(output, configure), patch("rt_pdf.app.QMessageBox.warning") as warning:
             self.w.btn_print.click()
         warning.assert_not_called()
         self.assertEqual(names, [self.path.name])
@@ -1412,13 +1414,13 @@ window.close()
             self.assertEqual([w > h for w, h in sizes], [True, False, True, False])
         other.viewer.setFocus()
         self.wait()
-        with self.print_to_file(output, configure), patch("main.QMessageBox.warning") as warning:
+        with self.print_to_file(output, configure), patch("rt_pdf.app.QMessageBox.warning") as warning:
             self.w.btn_print.click()
         warning.assert_not_called()
         self.assertEqual(names[-1], self.other.name)
 
     def test_print_advanced_and_dropdown_mouse_interaction(self):
-        from printing import PrintDialog
+        from rt_pdf.printing.dialog import PrintDialog
 
         def choose(box, row):
             QTest.mouseClick(box, Qt.LeftButton, pos=box.rect().center())
@@ -1477,7 +1479,7 @@ window.close()
             dialog.reject()
 
     def test_print_all_pages_on_custom_paper(self):
-        from printing import print_pdf
+        from rt_pdf.printing.dialog import print_pdf
         output = self.root / "custom.pdf"
 
         def configure(dialog):
@@ -1500,7 +1502,7 @@ window.close()
                 self.assertEqual(len(page.get_image_info()), 1)
 
     def test_print_selected_gapped_pages_and_multiple_pages_per_sheet(self):
-        from printing import print_pdf
+        from rt_pdf.printing.dialog import print_pdf
         output = self.root / "multiple.pdf"
 
         def configure(dialog):
@@ -1528,7 +1530,7 @@ window.close()
             self.assertEqual([box.width > box.height for box in boxes], [False, True, False, True])
 
     def test_print_current_view_uses_zoom_and_both_scroll_offsets(self):
-        from printing import print_pdf
+        from rt_pdf.printing.dialog import print_pdf
         output = self.root / "view.pdf"
         self.v.set_zoom(3.5)
         self.v.scroll_to_page(0, animate=False)
@@ -1556,7 +1558,7 @@ window.close()
                 self.assertGreater(sample[2], 245)
 
     def test_print_current_view_keeps_spread_together(self):
-        from printing import print_pdf
+        from rt_pdf.printing.dialog import print_pdf
         self.page.btn_spread.click()
         self.wait()
         output = self.root / "spread.pdf"
@@ -1573,40 +1575,40 @@ window.close()
     def test_print_cancel_failure_and_source_protection(self):
         editor = self.edit()
         editor.edit.setText("Still editing")
-        with patch("printing.PrintDialog.exec", return_value=0):
+        with patch("rt_pdf.printing.dialog.PrintDialog.exec", return_value=0):
             self.w.btn_print.click()
         self.assertTrue(editor.isVisible())
         self.assertEqual(editor.edit.text(), "Still editing")
         original = self.path.read_bytes()
-        with self.print_to_file(self.path), patch("main.QMessageBox.warning") as warning:
+        with self.print_to_file(self.path), patch("rt_pdf.app.QMessageBox.warning") as warning:
             self.w.btn_print.click()
         warning.assert_called_once()
         self.assertEqual(self.path.read_bytes(), original)
         existing = self.root / "existing.pdf"
         existing.write_bytes(b"original")
-        with self.print_to_file(existing), patch("main.QMessageBox.warning") as warning, \
-                patch("print_layout._draw_page", side_effect=RuntimeError("render failed")):
+        with self.print_to_file(existing), patch("rt_pdf.app.QMessageBox.warning") as warning, \
+                patch("rt_pdf.printing.layout._draw_page", side_effect=RuntimeError("render failed")):
             self.w.btn_print.click()
         warning.assert_called_once()
         self.assertEqual(existing.read_bytes(), b"original")
-        with self.print_to_file(existing), patch("main.QMessageBox.warning") as warning, \
-                patch("printing.QProgressDialog.wasCanceled", side_effect=[False, True]):
+        with self.print_to_file(existing), patch("rt_pdf.app.QMessageBox.warning") as warning, \
+                patch("rt_pdf.printing.dialog.QProgressDialog.wasCanceled", side_effect=[False, True]):
             self.w.btn_print.click()
         warning.assert_not_called()
         self.assertEqual(existing.read_bytes(), b"original")
         self.w.new_tab()
         self.wait()
         self.assertFalse(self.w.btn_print.isVisible())
-        with patch("printing.PrintDialog.exec") as dialog:
+        with patch("rt_pdf.printing.dialog.PrintDialog.exec") as dialog:
             self.key(Qt.Key_P, Qt.ControlModifier)
         dialog.assert_not_called()
 
     def test_dirty_close_cancel_discard_and_history(self):
         self.edit().btn_delete.click()
-        with patch("main.QMessageBox.question", return_value=QMessageBox.Cancel):
+        with patch("rt_pdf.app.QMessageBox.question", return_value=QMessageBox.Cancel):
             self.w.close_tab(0)
         self.assertFalse(self.w.closed_tabs)
-        with patch("main.QMessageBox.question", return_value=QMessageBox.Discard):
+        with patch("rt_pdf.app.QMessageBox.question", return_value=QMessageBox.Discard):
             self.w.close_tab(0)
         self.assertEqual(len(self.w.closed_tabs), 1)
         self.w.reopen_tab()

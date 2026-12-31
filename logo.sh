@@ -14,8 +14,11 @@ import sys
 from pathlib import Path
 
 root, target = map(Path, sys.argv[1:])
+sys.path.insert(0, str(root))
+from rt_pdf.paths import logo_sources
+
 target.parent.mkdir(parents=True, exist_ok=True)
-source = next((root / name for name in ("logo.png", "logo.ico") if (root / name).is_file()), None)
+source = next(logo_sources(), None)
 if source:
     from PIL import Image, ImageOps
 
@@ -30,9 +33,8 @@ if source:
         canvas.alpha_composite(logo, ((256 - logo.width) // 2, (256 - logo.height) // 2))
         canvas.save(target, format="PNG")
 else:
-    sys.path.insert(0, str(root))
     from PySide6.QtGui import QGuiApplication
-    from ui_icons import brand_icon
+    from rt_pdf.ui.icons import brand_icon
 
     app = QGuiApplication([])
     if not brand_icon().pixmap(256, 256).save(str(target), "PNG"):

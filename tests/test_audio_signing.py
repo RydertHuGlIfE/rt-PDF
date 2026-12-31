@@ -22,9 +22,9 @@ from PySide6.QtCore import QRectF, QSettings, QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
-from main import PDFReader
-from pdf_audio import Recording
-from pdf_signing import load_identity, SignDialog, sign_copy
+from rt_pdf.app import PDFReader
+from rt_pdf.editing.signing import load_identity, SignDialog, sign_copy
+from rt_pdf.reader.audio import Recording
 
 
 def identity():

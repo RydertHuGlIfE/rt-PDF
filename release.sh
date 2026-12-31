@@ -23,9 +23,10 @@ for file in install.sh logo.sh release.sh; do
     bash -n "$file"
     install -m 755 "$file" "$stage/$name/$file"
 done
-for logo in logo.png logo.ico; do
+# Keep local logo overrides ahead of the bundled artwork, as in rt_pdf.paths.
+for logo in logo.png logo.ico assets/logo/logo.png assets/logo/logo.ico; do
     if [[ -f $logo ]]; then
-        install -m 644 "$logo" "$stage/$name/$logo"
+        install -D -m 644 "$logo" "$stage/$name/$logo"
         break
     fi
 done

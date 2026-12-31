@@ -4,10 +4,13 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")" && pwd -P)
 # The release script uses the same allowlist. Never package a venv or personal PDFs.
 files=(
-    annotation.py appearance.py preferences.py homepage.py main.py material.py newui.py organizer.py pdf_compression.py
-    pdf_audio.py pdf_ops.py pdf_picker.py pdf_signing.py presentation.py print_layout.py printing.py reading.py recovery.py sidebar.py
-    smooth_pdf.py split_dialog.py study.py text_editor.py tool_jobs.py toolkit.py
-    ui_icons.py workspace.py LICENSE README.md requirements.txt
+    main.py LICENSE README.md requirements.txt
+    rt_pdf/{__init__,__main__,app,paths}.py
+    rt_pdf/editing/{__init__,annotations,recovery,signing,text_editor}.py
+    rt_pdf/printing/{__init__,dialog,layout}.py
+    rt_pdf/reader/{__init__,audio,controls,page,presentation,reading,sidebar,study,viewer}.py
+    rt_pdf/tools/{__init__,compression,operations,organizer,panel,split,worker}.py
+    rt_pdf/ui/{__init__,appearance,file_picker,home,icons,material,preferences,widgets,workspace}.py
 )
 # Preserve the README's relative links without bundling other local files.
 for asset in docs/nav/{install,study,split,edit,tools,shortcuts}.svg \

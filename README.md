@@ -205,6 +205,27 @@ Turn on **Settings → Layout → Remember last page** to reopen each PDF where 
 
 </details>
 
+<details>
+<summary>Project structure</summary>
+
+Start the reader with `python3 main.py` or `python3 -m rt_pdf` from the repository root. Both use `rt_pdf/app.py` to open the main window.
+
+| Directory | Contents |
+| --- | --- |
+| `rt_pdf/reader/` | PDF rendering, document tabs, navigation, search, study, presentation and audio |
+| `rt_pdf/editing/` | Text editing, annotations, recovery and digital signatures |
+| `rt_pdf/tools/` | PDF operations, page organizer and background worker |
+| `rt_pdf/printing/` | Print dialog and page layout |
+| `rt_pdf/ui/` | Home, file picker, workspace, settings, themes and shared widgets |
+| `assets/logo/` | App icons and artwork |
+| `examples/` | Sample PDF with embedded audio |
+| `tests/` | Reader, tools and Linux packaging tests |
+| `docs/` | README screenshots and navigation graphics |
+
+The installer and release archive share the file list in `install.sh`. Add new application modules there so they ship with the reader. Run `./release.sh v1.2.3` to build a versioned archive and checksum in `dist/`.
+
+</details>
+
 ## Install on Linux
 
 rt-PDF is in beta. You'll need a Linux desktop, Bash, Git, Python 3.10 or newer, `venv`, `pip` and `fontconfig`. Qt uses the desktop libraries for X11 or Wayland and OpenGL.

@@ -84,7 +84,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(install(), updated)
 
     def test_build_extract_and_install(self):
-        private_files = (".env", "private.pdf", "debug.py", "docs/screenshots/private.png")
+        private_files = (".env", "private.pdf", "debug.py", "rt_pdf/debug.py", "docs/screenshots/private.png")
         for name in private_files:
             (self.src / name).write_text("private")
         Image.new("RGBA", (64, 64), "blue").save(self.src / "logo.ico")
@@ -110,9 +110,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(os.access(launcher, os.X_OK))
         self.command("bash", "-n", launcher)
         app = self.data / "rt-pdf/app"
-        for module in ("study.py", "material.py", "appearance.py", "preferences.py", "print_layout.py", "printing.py",
-                       "pdf_audio.py", "pdf_signing.py"):
-            self.assertTrue((app / module).is_file())
+        for module in (ROOT / "rt_pdf").rglob("*.py"):
+            relative = module.relative_to(ROOT)
+            self.assertTrue((app / relative).is_file(), f"Missing {relative} in install.sh")
         readme = (app / "README.md").read_text(encoding="utf-8")
         for path in re.findall(r'src="(docs/nav/[^"]+\.svg)"', readme):
             self.assertTrue((app / path).is_file(), path)
@@ -128,6 +128,37 @@ class ReleaseTests(unittest.TestCase):
         with Image.open(self.data / "icons/hicolor/256x256/apps/rt-pdf.png") as icon:
             self.assertEqual(icon.size, (256, 256))
             self.assertEqual(icon.getpixel((128, 128)), (0, 0, 255, 255))
+
+    def test_bundled_logo_and_installed_worker_outside_project(self):
+        logo = Path("assets/logo/logo.png")
+        (self.src / logo.parent).mkdir(parents=True)
+        shutil.copy2(ROOT / logo, self.src / logo)
+        self.command("./release.sh", "1.2.3")
+        self.command("tar", "-xzf", "dist/rt-PDF-v1.2.3.tar.gz")
+        release = self.src / "rt-PDF-v1.2.3"
+        self.assertEqual((release / logo).read_bytes(), (ROOT / logo).read_bytes())
+        self.command("./install.sh", "--no-path", "--use-python", sys.executable, cwd=release)
+        app = self.data / "rt-pdf/app"
+        # The reader can be launched from the user's home or a document folder.
+        self.command(sys.executable, "-c", """
+import os
+from pathlib import Path
+from PySide6.QtWidgets import QApplication
+from rt_pdf.app import PDFReader
+from rt_pdf.paths import logo_sources
+
+os.chdir(Path.home())
+app = QApplication([])
+window = PDFReader()
+window.open_tool("convert")
+tool = window.pages.currentWidget()
+tool.set_files([str(next(logo_sources()))])
+tool._start(str(Path.home() / "converted.pdf"), {})
+assert tool.process.waitForFinished(10000)
+assert tool.result, tool.status.text()
+window.close()
+""", cwd=app)
+        self.assertTrue((self.home / "converted.pdf").read_bytes().startswith(b"%PDF"))
 
     def test_terminal_command_across_shells(self):
         self.home.mkdir()
